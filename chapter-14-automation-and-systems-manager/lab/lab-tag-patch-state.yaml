@@ -1,0 +1,31 @@
+# OPTIONAL EXTRA - not part of the book's lab (the book runs the AWS-owned AWS-CreateImage runbook).
+# A custom runbook that tags an instance with its patch scan state, using aws:executeScript and boto3.
+schemaVersion: '0.3'
+description: Lab runbook - tag instance with patch scan state.
+parameters:
+  InstanceId:
+    type: String
+  AutomationAssumeRole:
+    type: String
+mainSteps:
+  - name: tagPatchState
+    action: aws:executeScript
+    inputs:
+      Runtime: python3.12
+      Handler: handler
+      Role: '{{ AutomationAssumeRole }}'
+      Script: |
+        import boto3, datetime
+        def handler(events, context):
+            ssm = boto3.client('ssm')
+            ec2 = boto3.client('ec2')
+            iid = events['InstanceId']
+            st = ssm.describe_instance_patch_states(InstanceIds=[iid])['InstancePatchStates'][0]
+            missing = str(st.get('MissingCount', 0))
+            scanned = datetime.datetime.utcnow().isoformat(timespec='seconds') + 'Z'
+            ec2.create_tags(Resources=[iid], Tags=[
+              {'Key': 'PatchMissing', 'Value': missing},
+              {'Key': 'PatchScanDate', 'Value': scanned}])
+            return {'Missing': missing, 'Scanned': scanned}
+      InputPayload:
+        InstanceId: '{{ InstanceId }}'

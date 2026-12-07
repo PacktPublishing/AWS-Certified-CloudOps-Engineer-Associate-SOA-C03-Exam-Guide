@@ -1,0 +1,26 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Ch08 sub-stack 2/3: test-boundary-role (AdministratorAccess + s3-only-boundary), plus an EC2 role and a test user for screenshots. Depends on 01-policies.'
+Parameters:
+  BoundaryArn: {Type: String}
+Resources:
+  TestBoundaryRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: test-boundary-role
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{Effect: Allow, Principal: {AWS: !Sub 'arn:aws:iam::${AWS::AccountId}:root'}, Action: sts:AssumeRole}]
+      ManagedPolicyArns: [arn:aws:iam::aws:policy/AdministratorAccess]
+      PermissionsBoundary: !Ref BoundaryArn
+  Ec2LabRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{Effect: Allow, Principal: {Service: ec2.amazonaws.com}, Action: sts:AssumeRole}]
+      ManagedPolicyArns: [arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore]
+  TestUser:
+    Type: AWS::IAM::User
+    Properties: {}
+Outputs:
+  RoleArn: {Value: !GetAtt TestBoundaryRole.Arn}

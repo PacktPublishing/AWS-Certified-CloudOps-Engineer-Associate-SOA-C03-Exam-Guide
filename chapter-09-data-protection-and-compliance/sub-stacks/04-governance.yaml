@@ -1,0 +1,142 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Ch09 sub-stack 4/4: security-oncall topic + guardduty-high-severity rule (lab), and AWS Config with s3-bucket-versioning-enabled and automatic remediation (Figure 9.12). Independent; the lab rule needs GuardDuty from 02-detection to receive findings.'
+Parameters:
+  NotificationEmail: {Type: String, Default: ''}
+Conditions:
+  HasEmail: !Not [!Equals [!Ref NotificationEmail, '']]
+Resources:
+  SecurityOnCallTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: security-oncall
+      Subscription: !If [HasEmail, [{Endpoint: !Ref NotificationEmail, Protocol: email}], !Ref AWS::NoValue]
+
+  SecurityOnCallTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref SecurityOnCallTopic]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowEventBridge
+            Effect: Allow
+            Principal: {Service: events.amazonaws.com}
+            Action: sns:Publish
+            Resource: !Ref SecurityOnCallTopic
+            Condition:
+              ArnEquals: {aws:SourceArn: !Sub 'arn:aws:events:${AWS::Region}:${AWS::AccountId}:rule/guardduty-high-severity'}
+
+  GuardDutyHighSeverityRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: guardduty-high-severity
+      Description: GuardDuty findings with severity 7 or higher to security-oncall (Figure 9.14)
+      EventPattern:
+        source: [aws.guardduty]
+        detail-type: [GuardDuty Finding]
+        detail:
+          severity: [{numeric: ['>=', 7]}]
+      State: ENABLED
+      Targets:
+        - Id: security-oncall
+          Arn: !Ref SecurityOnCallTopic
+
+  ConfigBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  ConfigBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ConfigBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AWSConfigAcl
+            Effect: Allow
+            Principal: {Service: config.amazonaws.com}
+            Action: [s3:GetBucketAcl, s3:ListBucket]
+            Resource: !GetAtt ConfigBucket.Arn
+          - Sid: AWSConfigWrite
+            Effect: Allow
+            Principal: {Service: config.amazonaws.com}
+            Action: s3:PutObject
+            Resource: !Sub '${ConfigBucket.Arn}/AWSLogs/${AWS::AccountId}/Config/*'
+            Condition: {StringEquals: {s3:x-amz-acl: bucket-owner-full-control}}
+
+  ConfigRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - {Effect: Allow, Principal: {Service: config.amazonaws.com}, Action: sts:AssumeRole}
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWS_ConfigRole
+
+  ConfigRecorder:
+    Type: AWS::Config::ConfigurationRecorder
+    Properties:
+      Name: default
+      RoleARN: !GetAtt ConfigRole.Arn
+      RecordingGroup:
+        AllSupported: true
+        IncludeGlobalResourceTypes: false
+
+  ConfigDeliveryChannel:
+    Type: AWS::Config::DeliveryChannel
+    DependsOn: ConfigBucketPolicy
+    Properties:
+      S3BucketName: !Ref ConfigBucket
+
+  NonCompliantBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      Tags: [{Key: Purpose, Value: cloudops-book-config-remediation-demo}]
+
+  VersioningRule:
+    Type: AWS::Config::ConfigRule
+    DependsOn: [ConfigRecorder, ConfigDeliveryChannel]
+    Properties:
+      ConfigRuleName: s3-bucket-versioning-enabled
+      Source: {Owner: AWS, SourceIdentifier: S3_BUCKET_VERSIONING_ENABLED}
+      Scope: {ComplianceResourceTypes: ['AWS::S3::Bucket']}
+
+  RemediationRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - {Effect: Allow, Principal: {Service: ssm.amazonaws.com}, Action: sts:AssumeRole}
+      Policies:
+        - PolicyName: ConfigureVersioning
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - {Effect: Allow, Action: [s3:PutBucketVersioning, s3:GetBucketVersioning], Resource: '*'}
+
+  VersioningRemediation:
+    Type: AWS::Config::RemediationConfiguration
+    Properties:
+      ConfigRuleName: !Ref VersioningRule
+      TargetType: SSM_DOCUMENT
+      TargetId: AWS-ConfigureS3BucketVersioning
+      Automatic: true
+      MaximumAutomaticAttempts: 5
+      RetryAttemptSeconds: 60
+      Parameters:
+        AutomationAssumeRole:
+          StaticValue: {Values: [!GetAtt RemediationRole.Arn]}
+        BucketName:
+          ResourceValue: {Value: RESOURCE_ID}
+        VersioningState:
+          StaticValue: {Values: [Enabled]}
+
+Outputs:
+  TopicArn: {Value: !Ref SecurityOnCallTopic}

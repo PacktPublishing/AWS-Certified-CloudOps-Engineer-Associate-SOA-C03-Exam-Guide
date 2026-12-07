@@ -1,0 +1,17 @@
+{
+  "Rule": "ch4-lab-restart-on-alarm",
+  "EventBusName": "default",
+  "Targets": [
+    {
+      "Id": "restart-runbook",
+      "Arn": "arn:aws:ssm:REGION:ACCOUNT_ID:automation-definition/AWS-RestartEC2Instance:$DEFAULT",
+      "RoleArn": "arn:aws:iam::ACCOUNT_ID:role/Ch4LabEventBridgeRole",
+      "InputTransformer": {
+        "InputPathsMap": {
+          "instance": "$.detail.configuration.metrics[0].metricStat.metric.dimensions.InstanceId"
+        },
+        "InputTemplate": "{\"InstanceId\": [<instance>], \"AutomationAssumeRole\": [\"arn:aws:iam::ACCOUNT_ID:role/Ch4LabAutomationRole\"]}"
+      }
+    }
+  ]
+}

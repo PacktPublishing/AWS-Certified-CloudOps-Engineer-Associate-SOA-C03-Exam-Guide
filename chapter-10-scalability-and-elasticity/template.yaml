@@ -1,0 +1,210 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  CloudOps Book, Chapter 10 - Scalability and Elasticity for Compute, Caching, and Databases.
+  Prerequisite stack for the hands-on lab "Scaling an Auto Scaling group with target tracking":
+  a three-AZ VPC with public subnets (path to Systems Manager and the AL2023 repositories), an
+  ALB, and lab-asg (min 1, desired 1, max 4) from a launch template with Amazon Linux 2023,
+  detailed monitoring, stress-ng, and an AmazonSSMManagedInstanceCore instance profile. The book
+  attaches the target tracking policy in the console; set CreateTargetTracking=true only to skip
+  that step. No other scaling policy is attached, so nothing competes with target tracking.
+
+Parameters:
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+  VpcCidr:
+    Type: String
+    Default: 10.50.0.0/16
+  InstanceType:
+    Type: String
+    Default: m6i.large
+    AllowedValues: [m6i.large, m7i.large, c6i.large, t3.micro]
+    Description: The book recommends a nonburstable two-vCPU type such as m6i.large for a repeatable CPU test.
+  CreateTargetTracking:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: true = attach the lab's target tracking policy (Average CPU 50, warmup 120 s).
+
+Conditions:
+  WithTargetTracking: !Equals [!Ref CreateTargetTracking, 'true']
+
+Resources:
+  VPC:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: !Ref VpcCidr
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags:
+        - Key: Name
+          Value: ch10-lab-vpc
+  IGW:
+    Type: AWS::EC2::InternetGateway
+  IGWAttach:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref VPC
+      InternetGatewayId: !Ref IGW
+  SubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: 10.50.1.0/24
+      AvailabilityZone: !Select [0, !GetAZs '']
+      MapPublicIpOnLaunch: true
+  SubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: 10.50.2.0/24
+      AvailabilityZone: !Select [1, !GetAZs '']
+      MapPublicIpOnLaunch: true
+  SubnetC:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: 10.50.3.0/24
+      AvailabilityZone: !Select [2, !GetAZs '']
+      MapPublicIpOnLaunch: true
+  RouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref VPC
+  Route:
+    Type: AWS::EC2::Route
+    DependsOn: IGWAttach
+    Properties:
+      RouteTableId: !Ref RouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref IGW
+  AssocA:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref SubnetA
+      RouteTableId: !Ref RouteTable
+  AssocB:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref SubnetB
+      RouteTableId: !Ref RouteTable
+  AssocC:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref SubnetC
+      RouteTableId: !Ref RouteTable
+
+  ALBSG:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: lab alb
+      VpcId: !Ref VPC
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+  InstanceSG:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: lab instances
+      VpcId: !Ref VPC
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          SourceSecurityGroupId: !Ref ALBSG
+
+  ALB:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Scheme: internet-facing
+      Subnets: [!Ref SubnetA, !Ref SubnetB, !Ref SubnetC]
+      SecurityGroups: [!Ref ALBSG]
+  TargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      VpcId: !Ref VPC
+      Port: 80
+      Protocol: HTTP
+      TargetType: instance
+      HealthCheckPath: /
+  Listener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref ALB
+      Port: 80
+      Protocol: HTTP
+      DefaultActions:
+        - Type: forward
+          TargetGroupArn: !Ref TargetGroup
+
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - {Effect: Allow, Principal: {Service: ec2.amazonaws.com}, Action: sts:AssumeRole}
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref InstanceRole]
+
+  LaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateName: !Sub '${AWS::StackName}-lab-lt'
+      LaunchTemplateData:
+        ImageId: !Ref LatestAmiId
+        InstanceType: !Ref InstanceType
+        IamInstanceProfile: {Arn: !GetAtt InstanceProfile.Arn}
+        Monitoring: {Enabled: true}
+        SecurityGroupIds: [!Ref InstanceSG]
+        UserData:
+          Fn::Base64: |
+            #!/bin/bash
+            dnf install -y httpd stress-ng
+            systemctl enable --now httpd
+            echo "lab-asg OK" > /var/www/html/index.html
+
+  LabASG:
+    Type: AWS::AutoScaling::AutoScalingGroup
+    Properties:
+      AutoScalingGroupName: lab-asg
+      VPCZoneIdentifier: [!Ref SubnetA, !Ref SubnetB, !Ref SubnetC]
+      LaunchTemplate:
+        LaunchTemplateId: !Ref LaunchTemplate
+        Version: !GetAtt LaunchTemplate.LatestVersionNumber
+      MinSize: '1'
+      MaxSize: '4'
+      DesiredCapacity: '1'
+      TargetGroupARNs: [!Ref TargetGroup]
+      Tags:
+        - Key: Name
+          Value: lab-asg-instance
+          PropagateAtLaunch: true
+
+  TargetTrackingPolicy:
+    Type: AWS::AutoScaling::ScalingPolicy
+    Condition: WithTargetTracking
+    Properties:
+      AutoScalingGroupName: !Ref LabASG
+      PolicyType: TargetTrackingScaling
+      TargetTrackingConfiguration:
+        PredefinedMetricSpecification:
+          PredefinedMetricType: ASGAverageCPUUtilization
+        TargetValue: 50.0
+      EstimatedInstanceWarmup: 120
+
+Outputs:
+  AsgName:
+    Value: !Ref LabASG
+  ScreenshotGuide:
+    Value: >-
+      Fig 10.18: CloudWatch > All alarms > TargetTracking-lab-asg-AlarmHigh/AlarmLow. Fig 10.19: EC2 >
+      Auto Scaling groups > lab-asg > Activity after running stress-ng --cpu 2 --timeout 600 through
+      Session Manager. Fig 10.8: lab-asg > Automatic scaling (add lab/predictive.json and a scheduled
+      action only after the lab, for the capture).

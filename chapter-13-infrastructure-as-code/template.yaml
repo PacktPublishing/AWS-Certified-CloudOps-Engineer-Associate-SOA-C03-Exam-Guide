@@ -1,0 +1,73 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  CloudOps Book, Chapter 13 - Infrastructure as Code on AWS. Screenshot stack (not the lab): VPC and a
+  db.t4g.micro PostgreSQL instance whose DBInstanceIdentifier comes from a parameter, so a change set
+  that changes DBInstanceName shows Replacement True and ReplaceAndDelete (Figures 13.2 and 13.3).
+  The template sets no UpdateReplacePolicy on purpose. RDS bills by the hour.
+
+Parameters:
+  DBPassword:
+    Type: String
+    NoEcho: true
+    MinLength: 8
+  DBInstanceName:
+    Type: String
+    Default: cfn-demo-db
+    Description: Change this value in a change set to see Replacement True on the DB instance (Figures 13.2/13.3).
+  VpcCidr:
+    Type: String
+    Default: 10.100.0.0/16
+
+Resources:
+  VPC:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: !Ref VpcCidr
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+  SubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: 10.100.1.0/24
+      AvailabilityZone: !Select [0, !GetAZs '']
+  SubnetB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: 10.100.2.0/24
+      AvailabilityZone: !Select [1, !GetAZs '']
+  DBSubnetGroup:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: ch13 demo
+      SubnetIds: [!Ref SubnetA, !Ref SubnetB]
+  DBSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: RDS demo
+      VpcId: !Ref VPC
+
+  DemoDB:
+    Type: AWS::RDS::DBInstance
+    Properties:
+      DBInstanceIdentifier: !Ref DBInstanceName
+      DBInstanceClass: db.t4g.micro
+      Engine: postgres
+      AllocatedStorage: '20'
+      MasterUsername: bookadmin
+      MasterUserPassword: !Ref DBPassword
+      DBSubnetGroupName: !Ref DBSubnetGroup
+      VPCSecurityGroups: [!Ref DBSecurityGroup]
+      Tags:
+        - Key: Name
+          Value: ch13-drift-demo
+
+Outputs:
+  DemoDBId:
+    Value: !Ref DemoDB
+  ScreenshotGuide:
+    Value: >-
+      Fig 13.2: Stack actions > Create change set for current stack, change DBInstanceName, open Resource
+      changes (Replacement True, ReplaceAndDelete). Fig 13.3: the JSON changes tab (DBInstanceIdentifier
+      RequiresRecreation Always). Don't execute the change set. Figs 13.4/13.5 come from the lab (cfn-lab).

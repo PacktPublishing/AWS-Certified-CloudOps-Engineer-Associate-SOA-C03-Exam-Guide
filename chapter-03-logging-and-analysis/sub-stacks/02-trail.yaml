@@ -1,0 +1,48 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Ch03 sub-stack 2/3: CloudTrailRoleForCloudWatchLogs_<trail> role and the multi-Region trail
+  cloudops-book-lab-trail (SSE-KMS, log file validation). Depends on 01-storage.
+Parameters:
+  TrailName: {Type: String, Default: cloudops-book-lab-trail}
+  BucketName: {Type: String}
+  KeyArn: {Type: String}
+  LogGroupName: {Type: String, Default: cloudops-book-lab-trail}
+Resources:
+  TrailBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref BucketName
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - {Sid: AclCheck, Effect: Allow, Principal: {Service: cloudtrail.amazonaws.com}, Action: s3:GetBucketAcl, Resource: !Sub 'arn:aws:s3:::${BucketName}'}
+          - {Sid: Write, Effect: Allow, Principal: {Service: cloudtrail.amazonaws.com}, Action: s3:PutObject, Resource: !Sub 'arn:aws:s3:::${BucketName}/AWSLogs/${AWS::AccountId}/*', Condition: {StringEquals: {s3:x-amz-acl: bucket-owner-full-control}}}
+  TrailToLogsRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub 'CloudTrailRoleForCloudWatchLogs_${TrailName}'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - {Effect: Allow, Principal: {Service: cloudtrail.amazonaws.com}, Action: sts:AssumeRole}
+      Policies:
+        - PolicyName: ToLogs
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - {Effect: Allow, Action: [logs:CreateLogStream, logs:PutLogEvents], Resource: !Sub 'arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:${LogGroupName}:*'}
+  Trail:
+    Type: AWS::CloudTrail::Trail
+    DependsOn: TrailBucketPolicy
+    Properties:
+      TrailName: !Ref TrailName
+      IsLogging: true
+      S3BucketName: !Ref BucketName
+      KMSKeyId: !Ref KeyArn
+      CloudWatchLogsLogGroupArn: !Sub 'arn:aws:logs:${AWS::Region}:${AWS::AccountId}:log-group:${LogGroupName}:*'
+      CloudWatchLogsRoleArn: !GetAtt TrailToLogsRole.Arn
+      IsMultiRegionTrail: true
+      IncludeGlobalServiceEvents: true
+      EnableLogFileValidation: true
+Outputs:
+  TrailArn: {Value: !GetAtt Trail.Arn}

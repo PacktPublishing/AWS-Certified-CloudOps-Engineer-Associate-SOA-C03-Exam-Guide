@@ -1,0 +1,24 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Ch13 sub-stack 2/2: VPC + PostgreSQL with a parameterized DBInstanceIdentifier for the replacement change set screenshots (Figures 13.2/13.3). Independent of 01.'
+Parameters:
+  DBPassword: {Type: String, NoEcho: true, MinLength: 8}
+  DBInstanceName: {Type: String, Default: cfn-demo-db}
+Resources:
+  VPC:
+    Type: AWS::EC2::VPC
+    Properties: {CidrBlock: 10.100.0.0/16, EnableDnsSupport: true, EnableDnsHostnames: true}
+  SubnetA: {Type: AWS::EC2::Subnet, Properties: {VpcId: !Ref VPC, CidrBlock: 10.100.1.0/24, AvailabilityZone: !Select [0, !GetAZs '']}}
+  SubnetB: {Type: AWS::EC2::Subnet, Properties: {VpcId: !Ref VPC, CidrBlock: 10.100.2.0/24, AvailabilityZone: !Select [1, !GetAZs '']}}
+  DBSubnetGroup: {Type: AWS::RDS::DBSubnetGroup, Properties: {DBSubnetGroupDescription: ch13 demo, SubnetIds: [!Ref SubnetA, !Ref SubnetB]}}
+  DB:
+    Type: AWS::RDS::DBInstance
+    Properties:
+      DBInstanceIdentifier: !Ref DBInstanceName
+      DBInstanceClass: db.t4g.micro
+      Engine: postgres
+      AllocatedStorage: '20'
+      MasterUsername: bookadmin
+      MasterUserPassword: !Ref DBPassword
+      DBSubnetGroupName: !Ref DBSubnetGroup
+Outputs:
+  DbId: {Value: !Ref DB}

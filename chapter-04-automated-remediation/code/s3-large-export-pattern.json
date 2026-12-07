@@ -1,0 +1,11 @@
+{
+  "source": ["aws.s3"],
+  "detail-type": ["Object Created"],
+  "detail": {
+    "bucket": { "name": ["my-data-bucket"] },
+    "object": {
+      "key": [{ "prefix": "exports/" }],
+      "size": [{ "numeric": [">", 104857600] }]
+    }
+  }
+}

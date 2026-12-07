@@ -1,0 +1,73 @@
+# CloudOps Book, Chapter 14 ("Automating operations with runbooks", Figures 14.13-14.15).
+# Create it in Systems Manager > Documents > Create document > Automation (name: Ops-DiskCleanup).
+# Replace the NotificationArn with an SNS topic whose name starts with "Automation".
+schemaVersion: '0.3'
+description: Delete old application logs; production instances need approval first.
+assumeRole: '{{ AutomationAssumeRole }}'
+parameters:
+  InstanceId:
+    type: String
+    description: The instance whose root volume is filling up.
+  AutomationAssumeRole:
+    type: AWS::IAM::Role::Arn
+    description: The role Automation assumes to run the steps.
+  Approver:
+    type: String
+    description: ARN of the IAM user or role that signs off on production changes.
+  RetentionDays:
+    type: String
+    default: '7'
+    description: Age in days after which application logs can be deleted.
+mainSteps:
+  - name: getEnvironment
+    action: aws:executeAwsApi
+    onFailure: Abort
+    inputs:
+      Service: ec2
+      Api: DescribeTags
+      Filters:
+        - Name: resource-id
+          Values: ['{{ InstanceId }}']
+        - Name: key
+          Values: [Environment]
+    outputs:
+      - Name: Environment
+        Selector: $.Tags[0].Value
+        Type: String
+  - name: routeByEnvironment
+    action: aws:branch
+    inputs:
+      Choices:
+        - NextStep: approveProdChange
+          Variable: '{{ getEnvironment.Environment }}'
+          StringEquals: prod
+      Default: cleanupLogs
+  - name: approveProdChange
+    action: aws:approve
+    timeoutSeconds: 3600
+    onFailure: Abort
+    inputs:
+      NotificationArn: arn:aws:sns:us-east-1:123456789012:Automation-ops-approvals
+      Message: 'Approve log cleanup (older than {{ RetentionDays }} days) on production instance {{ InstanceId }}?'
+      Approvers: ['{{ Approver }}']
+      MinRequiredApprovals: 1
+  - name: cleanupLogs
+    action: aws:runCommand
+    onFailure: Abort
+    inputs:
+      DocumentName: AWS-RunShellScript
+      InstanceIds: ['{{ InstanceId }}']
+      Parameters:
+        commands:
+          - 'find /var/log/app -type f -name "*.log" -mtime +{{ RetentionDays }} -print -delete 2>/dev/null || true'
+  - name: verifyDiskSpace
+    action: aws:runCommand
+    isEnd: true
+    inputs:
+      DocumentName: AWS-RunShellScript
+      InstanceIds: ['{{ InstanceId }}']
+      Parameters:
+        commands:
+          - 'USED=$(df --output=pcent / | tail -1 | tr -dc 0-9)'
+          - 'echo "Root volume ${USED}% used"'
+          - 'if [ "$USED" -gt 85 ]; then echo "Still above 85 percent" >&2; exit 1; fi'

@@ -1,0 +1,44 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Ch6 sub-stack 2/2: ch06-lab-s3 gateway endpoint on ch06-lab-private-rt, ch06-lab-endpoints security group, ch06-lab-ssm and ch06-lab-ssmmessages interface endpoints (hourly charge). Depends on 01-vpc.'
+Parameters:
+  VpcId: {Type: String}
+  PrivateSubnetId: {Type: String}
+  PrivateRtId: {Type: String}
+Resources:
+  S3GatewayEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcEndpointType: Gateway
+      VpcId: !Ref VpcId
+      ServiceName: !Sub 'com.amazonaws.${AWS::Region}.s3'
+      RouteTableIds: [!Ref PrivateRtId]
+      Tags: [{Key: Name, Value: ch06-lab-s3}]
+  EndpointSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: ch06-lab-endpoints
+      GroupDescription: HTTPS from the lab VPC to the interface endpoints
+      VpcId: !Ref VpcId
+      SecurityGroupIngress: [{IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 10.12.0.0/16}]
+  SsmEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcEndpointType: Interface
+      VpcId: !Ref VpcId
+      ServiceName: !Sub 'com.amazonaws.${AWS::Region}.ssm'
+      PrivateDnsEnabled: true
+      SubnetIds: [!Ref PrivateSubnetId]
+      SecurityGroupIds: [!Ref EndpointSecurityGroup]
+      Tags: [{Key: Name, Value: ch06-lab-ssm}]
+  SsmMessagesEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcEndpointType: Interface
+      VpcId: !Ref VpcId
+      ServiceName: !Sub 'com.amazonaws.${AWS::Region}.ssmmessages'
+      PrivateDnsEnabled: true
+      SubnetIds: [!Ref PrivateSubnetId]
+      SecurityGroupIds: [!Ref EndpointSecurityGroup]
+      Tags: [{Key: Name, Value: ch06-lab-ssmmessages}]
+Outputs:
+  S3EndpointId: {Value: !Ref S3GatewayEndpoint}

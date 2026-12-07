@@ -1,0 +1,79 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  CloudOps Book, Chapter 2 lab, sub-stack 2 of 2: the AT_LEAST composite alarm and its optional SNS
+  topic. Depends on 01-alarms (pass its alarm-name outputs).
+
+Parameters:
+  NamePrefix:
+    Type: String
+    Default: ''
+    AllowedPattern: '^[a-zA-Z0-9-]*$'
+    Description: >-
+      Optional prefix for alarm names. Leave empty to use the names in the book
+      (queue-depth-app-1, queue-depth-app-2, queue-depth-fleet-warning).
+  App1AlarmName:
+    Type: String
+    Default: queue-depth-app-1
+    Description: App1AlarmName output of sub-stack 01-alarms.
+  App2AlarmName:
+    Type: String
+    Default: queue-depth-app-2
+    Description: App2AlarmName output of sub-stack 01-alarms.
+  MinimumAlarms:
+    Type: Number
+    Default: 1
+    AllowedValues: [1, 2]
+    Description: The M in AT_LEAST(M, ALARM, ...). Change to 2 to repeat the last lab step.
+  NotificationEmail:
+    Type: String
+    Default: ''
+    Description: >-
+      Optional. An email address to subscribe to the composite alarm's SNS topic. You must
+      confirm the subscription email before notifications arrive. Leave empty for no notification.
+
+Conditions:
+  HasEmail: !Not [!Equals [!Ref NotificationEmail, '']]
+
+Resources:
+  # ------------------------------------------------------------------ notification (optional)
+  FleetWarningTopic:
+    Type: AWS::SNS::Topic
+    Condition: HasEmail
+    Properties:
+      TopicName: !Sub '${NamePrefix}queue-depth-fleet-warning'
+      Subscription:
+        - Protocol: email
+          Endpoint: !Ref NotificationEmail
+
+  FleetWarningTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Condition: HasEmail
+    Properties:
+      Topics:
+        - !Ref FleetWarningTopic
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowCloudWatchAlarms
+            Effect: Allow
+            Principal:
+              Service: cloudwatch.amazonaws.com
+            Action: sns:Publish
+            Resource: !Ref FleetWarningTopic
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+
+  # ------------------------------------------------------------------ composite alarm
+  FleetWarningCompositeAlarm:
+    Type: AWS::CloudWatch::CompositeAlarm
+    Properties:
+      AlarmName: !Sub '${NamePrefix}queue-depth-fleet-warning'
+      AlarmDescription: Threshold-based composite alarm for the Chapter 2 lab.
+      AlarmRule: !Sub 'AT_LEAST(${MinimumAlarms}, ALARM, ("${App1AlarmName}", "${App2AlarmName}"))'
+      ActionsEnabled: !If [HasEmail, true, false]
+      AlarmActions: !If [HasEmail, [!Ref FleetWarningTopic], !Ref 'AWS::NoValue']
+
+Outputs:
+  CompositeAlarmName:
+    Value: !Ref FleetWarningCompositeAlarm

@@ -1,0 +1,30 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Ch09 sub-stack 2/4: GuardDuty detector (lab), Macie, Security Hub CSPM + FSBP standard. Independent (billable). Inspector has no CloudFormation enabler; run aws inspector2 enable --resource-types EC2 ECR LAMBDA.'
+Parameters:
+  EnableGuardDuty: {Type: String, Default: 'true', AllowedValues: ['true', 'false']}
+Conditions:
+  UseGuardDuty: !Equals [!Ref EnableGuardDuty, 'true']
+Resources:
+  GuardDutyDetector:
+    Type: AWS::GuardDuty::Detector
+    Condition: UseGuardDuty
+    Properties:
+      Enable: true
+      FindingPublishingFrequency: FIFTEEN_MINUTES
+
+  MacieSession:
+    Type: AWS::Macie::Session
+    Properties:
+      FindingPublishingFrequency: FIFTEEN_MINUTES
+      Status: ENABLED
+
+  SecurityHub:
+    Type: AWS::SecurityHub::Hub
+    Properties:
+      EnableDefaultStandards: false
+
+  FsbpStandard:
+    Type: AWS::SecurityHub::Standard
+    DependsOn: SecurityHub
+    Properties:
+      StandardsArn: !Sub 'arn:aws:securityhub:${AWS::Region}::standards/aws-foundational-security-best-practices/v/1.0.0'

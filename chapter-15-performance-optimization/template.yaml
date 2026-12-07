@@ -1,0 +1,27 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  CloudOps Book, Chapter 15 - Performance Optimization for Compute, Storage, and Databases. Small
+  screenshot stack: one t3.micro test instance for Compute Optimizer EC2 recommendations. Enroll the
+  account with: aws compute-optimizer update-enrollment-status --status Active (there is no
+  CloudFormation resource type for enrollment). Recommendations need about 30 hours of metrics.
+
+Parameters:
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+
+Resources:
+  TestInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref LatestAmiId
+      InstanceType: t3.micro
+      Tags:
+        - Key: Name
+          Value: ch15-rightsizing-test
+
+Outputs:
+  TestInstanceId:
+    Value: !Ref TestInstance
+  ScreenshotGuide:
+    Value: 'Compute Optimizer > EC2 instances after enrollment and enough metric history: finding, recommended instance types, and estimated savings. Figure 15.1 itself is a diagram.'

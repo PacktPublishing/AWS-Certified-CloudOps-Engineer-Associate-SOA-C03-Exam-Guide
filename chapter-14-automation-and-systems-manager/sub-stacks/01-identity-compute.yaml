@@ -1,0 +1,38 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Ch14 sub-stack 1/4 (lab): Lab-SSMInstanceRole + instance profile, lab-no-inbound, ssm-lab (Environment=dev, IMDSv2, private subnet, no public IP), /ssm/lab-sessions log group. Root.'
+Parameters:
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+  SubnetId: {Type: String}
+  VpcId: {Type: String}
+Resources:
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: Lab-SSMInstanceRole
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{Effect: Allow, Principal: {Service: ec2.amazonaws.com}, Action: sts:AssumeRole}]
+      ManagedPolicyArns: [arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore, arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy]
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties: {InstanceProfileName: Lab-SSMInstanceRole, Roles: [!Ref InstanceRole]}
+  NoInboundSG:
+    Type: AWS::EC2::SecurityGroup
+    Properties: {GroupName: lab-no-inbound, GroupDescription: No inbound rules, VpcId: !Ref VpcId}
+  ManagedInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref LatestAmiId
+      InstanceType: t3.micro
+      NetworkInterfaces: [{DeviceIndex: '0', SubnetId: !Ref SubnetId, AssociatePublicIpAddress: false, GroupSet: [!Ref NoInboundSG]}]
+      IamInstanceProfile: !Ref InstanceProfile
+      MetadataOptions: {HttpTokens: required}
+      Tags: [{Key: Name, Value: ssm-lab}, {Key: Environment, Value: dev}]
+  SessionLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties: {LogGroupName: /ssm/lab-sessions, RetentionInDays: 30}
+Outputs:
+  InstanceId: {Value: !Ref ManagedInstance}
+  LogGroupName: {Value: !Ref SessionLogGroup}

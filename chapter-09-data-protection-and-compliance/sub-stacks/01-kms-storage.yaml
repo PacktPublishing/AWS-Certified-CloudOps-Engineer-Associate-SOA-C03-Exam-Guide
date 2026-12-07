@@ -1,0 +1,72 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Ch09 sub-stack 1/4 (lab core): alias/cloudops-book-lab-key (180-day rotation, DataClassification=Restricted), cloudops-book-lab-bucket-<suffix> (SSE-KMS + Bucket Key, DenyInsecureTransport), secret cloudops-book/lab-credentials. Root of the DAG.'
+Parameters:
+  BucketSuffix: {Type: String, AllowedPattern: '^[a-z0-9-]{3,30}$'}
+Resources:
+  LabKey:
+    Type: AWS::KMS::Key
+    Properties:
+      Description: CloudOps Book Chapter 9 lab key
+      EnableKeyRotation: true
+      RotationPeriodInDays: 180
+      PendingWindowInDays: 7
+      Tags: [{Key: DataClassification, Value: Restricted}]
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: EnableAccountAdmin
+            Effect: Allow
+            Principal: {AWS: !Sub 'arn:aws:iam::${AWS::AccountId}:root'}
+            Action: 'kms:*'
+            Resource: '*'
+
+  LabKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: alias/cloudops-book-lab-key
+      TargetKeyId: !Ref LabKey
+
+  LabBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub 'cloudops-book-lab-bucket-${BucketSuffix}'
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - BucketKeyEnabled: true
+            ServerSideEncryptionByDefault:
+              SSEAlgorithm: aws:kms
+              KMSMasterKeyID: !GetAtt LabKey.Arn
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  LabBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref LabBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource: [!GetAtt LabBucket.Arn, !Sub '${LabBucket.Arn}/*']
+            Condition: {Bool: {aws:SecureTransport: 'false'}}
+
+  LabSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: cloudops-book/lab-credentials
+      KmsKeyId: !Ref LabKey
+      GenerateSecretString:
+        SecretStringTemplate: '{"username":"labuser"}'
+        GenerateStringKey: password
+        PasswordLength: 24
+        ExcludePunctuation: true
+
+Outputs:
+  KeyArn: {Value: !GetAtt LabKey.Arn}
+  BucketName: {Value: !Ref LabBucket}

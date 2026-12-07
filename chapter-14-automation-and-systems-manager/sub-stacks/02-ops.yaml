@@ -1,0 +1,41 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Ch14 sub-stack 2/4: a Session document with the lab preferences (idle 20 minutes, streaming to /ssm/lab-sessions) + weekly patching maintenance window/target/task. Depends on 01 (log group). The account-wide preferences live only in SSM-SessionManagerRunShell; use lab/lab-steps.sh prefs or the console for those.'
+Parameters:
+  SessionLogGroupName: {Type: String, Default: /ssm/lab-sessions}
+Resources:
+  SessionPrefs:
+    Type: AWS::SSM::Document
+    Properties:
+      DocumentType: Session
+      Content:
+        schemaVersion: '1.0'
+        description: Lab Session Manager preferences
+        sessionType: Standard_Stream
+        inputs:
+          cloudWatchLogGroupName: !Ref SessionLogGroupName
+          cloudWatchStreamingEnabled: true
+          idleSessionTimeout: '20'
+  Window:
+    Type: AWS::SSM::MaintenanceWindow
+    Properties:
+      Name: !Sub '${AWS::StackName}-weekly-patching'
+      Schedule: cron(0 3 ? * SUN *)
+      Duration: 2
+      Cutoff: 1
+      AllowUnassociatedTargets: false
+  WindowTarget:
+    Type: AWS::SSM::MaintenanceWindowTarget
+    Properties:
+      WindowId: !Ref Window
+      ResourceType: INSTANCE
+      Targets: [{Key: tag:Environment, Values: [dev]}]
+  WindowTask:
+    Type: AWS::SSM::MaintenanceWindowTask
+    Properties:
+      WindowId: !Ref Window
+      Targets: [{Key: WindowTargetIds, Values: [!Ref WindowTarget]}]
+      TaskArn: AWS-RunPatchBaseline
+      TaskType: RUN_COMMAND
+      Priority: 1
+      MaxConcurrency: '1'
+      MaxErrors: '1'

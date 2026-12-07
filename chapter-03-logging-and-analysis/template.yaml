@@ -1,0 +1,196 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  CloudOps Book, Chapter 3 - Logging, Auditing, and Log Analytics. Optional complete stack for the
+  hands-on lab "Auditing API activity with CloudTrail and Logs Insights": multi-Region trail
+  cloudops-book-lab-trail with SSE-KMS (alias cloudops-book-lab-trail-key) and log file validation,
+  delivering to S3 and to the cloudops-book-lab-trail log group, plus the sg-changes metric filter,
+  its alarm, and the cloudops-book-lab-alerts SNS topic. The book builds all of this in the
+  console; use this stack to check your work or to stage Figures 3.8 and 3.9. CloudTrail Lake is
+  not used (closed to new customers).
+
+Parameters:
+  TrailName:
+    Type: String
+    Default: cloudops-book-lab-trail
+  NotificationEmail:
+    Type: String
+    Default: ''
+    Description: Optional. Email to subscribe to cloudops-book-lab-alerts (confirm the subscription).
+
+Conditions:
+  HasEmail: !Not [!Equals [!Ref NotificationEmail, '']]
+
+Resources:
+  TrailKey:
+    Type: AWS::KMS::Key
+    Properties:
+      Description: CloudOps Book Chapter 3 lab - CloudTrail log file encryption
+      EnableKeyRotation: true
+      PendingWindowInDays: 7
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: EnableAccountAdmin
+            Effect: Allow
+            Principal: { AWS: !Sub 'arn:aws:iam::${AWS::AccountId}:root' }
+            Action: 'kms:*'
+            Resource: '*'
+          - Sid: AllowCloudTrailEncrypt
+            Effect: Allow
+            Principal: { Service: cloudtrail.amazonaws.com }
+            Action: kms:GenerateDataKey*
+            Resource: '*'
+            Condition:
+              StringLike:
+                kms:EncryptionContext:aws:cloudtrail:arn: !Sub 'arn:aws:cloudtrail:*:${AWS::AccountId}:trail/*'
+              StringEquals:
+                aws:SourceArn: !Sub 'arn:aws:cloudtrail:${AWS::Region}:${AWS::AccountId}:trail/${TrailName}'
+          - Sid: AllowCloudTrailDescribeKey
+            Effect: Allow
+            Principal: { Service: cloudtrail.amazonaws.com }
+            Action: kms:DescribeKey
+            Resource: '*'
+          - Sid: AllowAccountDecryptLogFiles
+            Effect: Allow
+            Principal: { AWS: '*' }
+            Action: [kms:Decrypt, kms:ReEncryptFrom]
+            Resource: '*'
+            Condition:
+              StringEquals:
+                kms:CallerAccount: !Ref AWS::AccountId
+              StringLike:
+                kms:EncryptionContext:aws:cloudtrail:arn: !Sub 'arn:aws:cloudtrail:*:${AWS::AccountId}:trail/*'
+
+  TrailKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: !Sub 'alias/${TrailName}-key'
+      TargetKeyId: !Ref TrailKey
+
+  TrailBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub 'aws-cloudtrail-logs-${AWS::AccountId}-${AWS::Region}-lab'
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  TrailBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref TrailBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: CloudTrailAclCheck
+            Effect: Allow
+            Principal: { Service: cloudtrail.amazonaws.com }
+            Action: s3:GetBucketAcl
+            Resource: !GetAtt TrailBucket.Arn
+            Condition:
+              StringEquals:
+                aws:SourceArn: !Sub 'arn:aws:cloudtrail:${AWS::Region}:${AWS::AccountId}:trail/${TrailName}'
+          - Sid: CloudTrailWrite
+            Effect: Allow
+            Principal: { Service: cloudtrail.amazonaws.com }
+            Action: s3:PutObject
+            Resource: !Sub '${TrailBucket.Arn}/AWSLogs/${AWS::AccountId}/*'
+            Condition:
+              StringEquals:
+                s3:x-amz-acl: bucket-owner-full-control
+                aws:SourceArn: !Sub 'arn:aws:cloudtrail:${AWS::Region}:${AWS::AccountId}:trail/${TrailName}'
+
+  TrailLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Ref TrailName
+      RetentionInDays: 30
+
+  TrailToLogsRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub 'CloudTrailRoleForCloudWatchLogs_${TrailName}'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: cloudtrail.amazonaws.com }
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: CloudTrailToLogs
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !GetAtt TrailLogGroup.Arn
+
+  Trail:
+    Type: AWS::CloudTrail::Trail
+    DependsOn: TrailBucketPolicy
+    Properties:
+      TrailName: !Ref TrailName
+      IsLogging: true
+      S3BucketName: !Ref TrailBucket
+      KMSKeyId: !GetAtt TrailKey.Arn
+      CloudWatchLogsLogGroupArn: !GetAtt TrailLogGroup.Arn
+      CloudWatchLogsRoleArn: !GetAtt TrailToLogsRole.Arn
+      IsMultiRegionTrail: true
+      IncludeGlobalServiceEvents: true
+      EnableLogFileValidation: true
+
+  # ---------------------------------------------- Alarming on security group changes
+  SgChangesFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      FilterName: sg-changes
+      LogGroupName: !Ref TrailLogGroup
+      FilterPattern: '{ ($.eventName = "AuthorizeSecurityGroupIngress") || ($.eventName = "RevokeSecurityGroupIngress") }'
+      MetricTransformations:
+        - MetricNamespace: CloudOpsBook
+          MetricName: SecurityGroupChanges
+          MetricValue: '1'
+          DefaultValue: 0
+
+  AlertsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: cloudops-book-lab-alerts
+      Subscription: !If
+        - HasEmail
+        - [{ Endpoint: !Ref NotificationEmail, Protocol: email }]
+        - !Ref AWS::NoValue
+
+  SgChangesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: SgChangesFilter
+    Properties:
+      AlarmName: cloudops-book-lab-sg-changes
+      Namespace: CloudOpsBook
+      MetricName: SecurityGroupChanges
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+
+Outputs:
+  TrailArn:
+    Value: !GetAtt Trail.Arn
+  BucketName:
+    Value: !Ref TrailBucket
+  LogGroupName:
+    Value: !Ref TrailLogGroup
+  KeyAlias:
+    Value: !Ref TrailKeyAlias
+  AlertsTopicArn:
+    Value: !Ref AlertsTopic
+  ScreenshotGuide:
+    Value: >-
+      Fig 3.8 is the console Create trail page (build it by hand as in the book). Fig 3.9: create
+      cloudops-book-lab-sg with an HTTPS rule from 203.0.113.0/24, wait about five minutes, then run
+      the lab query in Logs Insights on the cloudops-book-lab-trail log group.

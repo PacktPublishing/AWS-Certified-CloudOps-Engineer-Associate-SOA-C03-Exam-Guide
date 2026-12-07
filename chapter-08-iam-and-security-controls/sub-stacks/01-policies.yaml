@@ -1,0 +1,14 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Ch08 sub-stack 1/3: the s3-only-boundary permissions boundary (s3:Get*, s3:List*). Root of the lab DAG.'
+Resources:
+  S3OnlyBoundary:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: s3-only-boundary
+      Description: Permissions boundary that allows only S3 read actions (Chapter 8 lab)
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - {Effect: Allow, Action: ['s3:Get*', 's3:List*'], Resource: '*'}
+Outputs:
+  BoundaryArn: {Value: !Ref S3OnlyBoundary}

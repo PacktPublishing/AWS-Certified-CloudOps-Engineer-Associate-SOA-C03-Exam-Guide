@@ -1,0 +1,403 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Ch04 sub-stack 3/4: Custom-SnapshotAndRestart runbook and the graduated remediation workflow (CheckRecentReboot, remediation-reboots, remediation-approvals). Depends on 01-target (AutomationRoleArn).'
+Parameters:
+  AutomationRoleArn: {Type: String}
+  NotificationEmail: {Type: String, Default: ''}
+Conditions:
+  HasEmail: !Not [!Equals [!Ref NotificationEmail, '']]
+Resources:
+  SnapshotAndRestartDoc:
+    Type: AWS::SSM::Document
+    Properties:
+      DocumentType: Automation
+      DocumentFormat: YAML
+      Name: Custom-SnapshotAndRestart
+      Content:
+        schemaVersion: '0.3'
+        description: Snapshot the root volume, get approval, restart, and verify status checks.
+        assumeRole: '{{ AutomationAssumeRole }}'
+        parameters:
+          InstanceId:
+            type: String
+            description: The instance to restart.
+            allowedPattern: '^i-[a-z0-9]{8,17}$'
+          AutomationAssumeRole:
+            type: AWS::IAM::Role::Arn
+            description: The role that Automation assumes to run the steps.
+          ApproverArn:
+            type: String
+            description: ARN of the IAM user or role that must approve the restart.
+        mainSteps:
+          - name: GetRootVolume
+            action: aws:executeAwsApi
+            onFailure: Abort
+            inputs:
+              Service: ec2
+              Api: DescribeInstances
+              InstanceIds: ['{{ InstanceId }}']
+            outputs:
+              # First block device mapping = root volume on standard AMIs. A production version
+              # would match against RootDeviceName instead.
+              - Name: VolumeId
+                Selector: $.Reservations[0].Instances[0].BlockDeviceMappings[0].Ebs.VolumeId
+                Type: String
+          - name: SnapshotRootVolume
+            action: aws:executeAwsApi
+            onFailure: Abort
+            inputs:
+              Service: ec2
+              Api: CreateSnapshot
+              VolumeId: '{{ GetRootVolume.VolumeId }}'
+              Description: 'Pre-restart snapshot of {{ InstanceId }} ({{ automation:EXECUTION_ID }})'
+            outputs:
+              - Name: SnapshotId
+                Selector: $.SnapshotId
+                Type: String
+          - name: WaitForSnapshot
+            action: aws:waitForAwsResourceProperty
+            timeoutSeconds: 1800
+            onFailure: Abort
+            inputs:
+              Service: ec2
+              Api: DescribeSnapshots
+              SnapshotIds: ['{{ SnapshotRootVolume.SnapshotId }}']
+              PropertySelector: $.Snapshots[0].State
+              DesiredValues: [completed]
+          - name: ApproveRestart
+            action: aws:approve
+            timeoutSeconds: 3600
+            onFailure: Abort
+            inputs:
+              Message: 'Approve restart of {{ InstanceId }}? Snapshot {{ SnapshotRootVolume.SnapshotId }} is ready.'
+              Approvers: ['{{ ApproverArn }}']
+              MinRequiredApprovals: 1
+          - name: RestartInstance
+            action: aws:executeAutomation
+            inputs:
+              DocumentName: AWS-RestartEC2Instance
+              RuntimeParameters:
+                InstanceId: ['{{ InstanceId }}']
+                AutomationAssumeRole: '{{ AutomationAssumeRole }}'
+          - name: VerifyStatusChecks
+            action: aws:executeScript
+            timeoutSeconds: 600
+            inputs:
+              Runtime: python3.11
+              Handler: verify
+              InputPayload:
+                InstanceId: '{{ InstanceId }}'
+              Script: |-
+                import boto3
+                def verify(events, context):
+                    ec2 = boto3.client('ec2')
+                    waiter = ec2.get_waiter('instance_status_ok')
+                    waiter.wait(InstanceIds=[events['InstanceId']],
+                                WaiterConfig={'Delay': 15, 'MaxAttempts': 36})
+                    return {'status': 'ok'}
+            outputs:
+              - Name: Result
+                Selector: $.Payload.status
+                Type: String
+
+  RebootsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: remediation-reboots
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{AttributeName: instanceId, AttributeType: S}]
+      KeySchema: [{AttributeName: instanceId, KeyType: HASH}]
+      TimeToLiveSpecification: {AttributeName: expiresAt, Enabled: true}
+
+  CheckRecentRebootRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - {Effect: Allow, Principal: {Service: lambda.amazonaws.com}, Action: sts:AssumeRole}
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: RebootsTable
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - {Effect: Allow, Action: dynamodb:PutItem, Resource: !GetAtt RebootsTable.Arn}
+
+  CheckRecentRebootFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      FunctionName: CheckRecentReboot
+      Runtime: python3.12
+      Handler: index.lambda_handler
+      Timeout: 10
+      Role: !GetAtt CheckRecentRebootRole.Arn
+      Environment:
+        Variables: {TABLE_NAME: !Ref RebootsTable, WINDOW_SECONDS: '3600'}
+      Code:
+        ZipFile: |
+          """CheckRecentReboot - CloudOps Book, Chapter 4 ("Designing a graduated remediation workflow").
+
+          Called by the first state of remediation-state-machine.asl.json. Reads and writes a small
+          DynamoDB table of recent reboots and returns recentlyRebooted as true or false. When it returns
+          false, it records the reboot the workflow is about to make, so a second alarm within the hour
+          escalates instead of rebooting again. Items expire through DynamoDB TTL (attribute expiresAt).
+
+          Environment: TABLE_NAME (default remediation-reboots), WINDOW_SECONDS (default 3600).
+          """
+          import os
+          import time
+
+          import boto3
+          from botocore.exceptions import ClientError
+
+          table = boto3.resource("dynamodb").Table(os.environ.get("TABLE_NAME", "remediation-reboots"))
+          WINDOW = int(os.environ.get("WINDOW_SECONDS", "3600"))
+
+
+          def lambda_handler(event, context):
+              instance_id = event["instanceId"]
+              now = int(time.time())
+              try:
+                  table.put_item(
+                      Item={"instanceId": instance_id, "rebootedAt": now, "expiresAt": now + WINDOW},
+                      ConditionExpression="attribute_not_exists(instanceId) OR rebootedAt < :cutoff",
+                      ExpressionAttributeValues={":cutoff": now - WINDOW},
+                  )
+                  return {"instanceId": instance_id, "recentlyRebooted": False}
+              except ClientError as err:
+                  if err.response["Error"]["Code"] == "ConditionalCheckFailedException":
+                      return {"instanceId": instance_id, "recentlyRebooted": True}
+                  raise
+
+  ApprovalsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: remediation-approvals
+      Subscription: !If [HasEmail, [{Endpoint: !Ref NotificationEmail, Protocol: email}], !Ref AWS::NoValue]
+
+  OnCallTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: remediation-oncall
+      Subscription: !If [HasEmail, [{Endpoint: !Ref NotificationEmail, Protocol: email}], !Ref AWS::NoValue]
+
+  StateMachineRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - {Effect: Allow, Principal: {Service: states.amazonaws.com}, Action: sts:AssumeRole}
+      Policies:
+        - PolicyName: GraduatedRemediation
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - {Effect: Allow, Action: lambda:InvokeFunction, Resource: !GetAtt CheckRecentRebootFunction.Arn}
+              - {Effect: Allow, Action: [ec2:RebootInstances, ec2:DescribeInstanceStatus], Resource: '*'}
+              - {Effect: Allow, Action: sns:Publish, Resource: [!Ref ApprovalsTopic, !Ref OnCallTopic]}
+              - Effect: Allow
+                Action: ssm:StartAutomationExecution
+                Resource:
+                  - !Sub 'arn:aws:ssm:${AWS::Region}::document/AWS-ResizeInstance'
+                  - !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:automation-definition/AWS-ResizeInstance:*'
+                  - !Sub 'arn:aws:ssm:${AWS::Region}:${AWS::AccountId}:automation-execution/*'
+              - {Effect: Allow, Action: iam:PassRole, Resource: !Ref AutomationRoleArn}
+
+  RemediationStateMachine:
+    Type: AWS::StepFunctions::StateMachine
+    Properties:
+      StateMachineName: ec2-graduated-remediation
+      StateMachineType: STANDARD
+      RoleArn: !GetAtt StateMachineRole.Arn
+      DefinitionSubstitutions:
+        CheckRecentRebootArn: !GetAtt CheckRecentRebootFunction.Arn
+        ApprovalsTopicArn: !Ref ApprovalsTopic
+        OnCallTopicArn: !Ref OnCallTopic
+        AutomationRoleArn: !Ref AutomationRoleArn
+      DefinitionString: |
+        {
+          "Comment": "CloudOps Book, Chapter 4 (Figure 4.9): reboot, verify, and escalate through an approval gate. Input: {\"instanceId\": \"i-...\"}. Replace 123456789012 and the function name if yours differ.",
+          "StartAt": "CheckRecentReboot",
+          "States": {
+            "CheckRecentReboot": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::lambda:invoke",
+              "Parameters": {
+                "FunctionName": "${CheckRecentRebootArn}",
+                "Payload": {
+                  "instanceId.$": "$.instanceId"
+                }
+              },
+              "ResultSelector": {
+                "recentlyRebooted.$": "$.Payload.recentlyRebooted"
+              },
+              "ResultPath": "$.check",
+              "Retry": [
+                {
+                  "ErrorEquals": [
+                    "Lambda.ServiceException",
+                    "Lambda.TooManyRequestsException"
+                  ],
+                  "IntervalSeconds": 2,
+                  "MaxAttempts": 3,
+                  "BackoffRate": 2
+                }
+              ],
+              "Next": "RebootedWithinHour"
+            },
+            "RebootedWithinHour": {
+              "Type": "Choice",
+              "Choices": [
+                {
+                  "Variable": "$.check.recentlyRebooted",
+                  "BooleanEquals": true,
+                  "Next": "EscalateToOnCall"
+                }
+              ],
+              "Default": "RebootInstance"
+            },
+            "RebootInstance": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::aws-sdk:ec2:rebootInstances",
+              "Parameters": {
+                "InstanceIds.$": "States.Array($.instanceId)"
+              },
+              "ResultPath": null,
+              "Retry": [
+                {
+                  "ErrorEquals": [
+                    "States.TaskFailed"
+                  ],
+                  "IntervalSeconds": 5,
+                  "MaxAttempts": 2,
+                  "BackoffRate": 2
+                }
+              ],
+              "Catch": [
+                {
+                  "ErrorEquals": [
+                    "States.ALL"
+                  ],
+                  "ResultPath": "$.error",
+                  "Next": "EscalateToOnCall"
+                }
+              ],
+              "Next": "WaitFiveMinutes"
+            },
+            "WaitFiveMinutes": {
+              "Type": "Wait",
+              "Seconds": 300,
+              "Next": "CheckInstanceStatus"
+            },
+            "CheckInstanceStatus": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::aws-sdk:ec2:describeInstanceStatus",
+              "Parameters": {
+                "InstanceIds.$": "States.Array($.instanceId)"
+              },
+              "ResultSelector": {
+                "statuses.$": "$.InstanceStatuses"
+              },
+              "ResultPath": "$.status",
+              "Next": "IsHealthy"
+            },
+            "IsHealthy": {
+              "Type": "Choice",
+              "Choices": [
+                {
+                  "And": [
+                    {
+                      "Variable": "$.status.statuses[0].InstanceStatus.Status",
+                      "IsPresent": true
+                    },
+                    {
+                      "Variable": "$.status.statuses[0].InstanceStatus.Status",
+                      "StringEquals": "ok"
+                    },
+                    {
+                      "Variable": "$.status.statuses[0].SystemStatus.Status",
+                      "StringEquals": "ok"
+                    }
+                  ],
+                  "Next": "Healthy"
+                }
+              ],
+              "Default": "RequestApproval"
+            },
+            "RequestApproval": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::sns:publish.waitForTaskToken",
+              "Parameters": {
+                "TopicArn": "${ApprovalsTopicArn}",
+                "Message": {
+                  "instanceId.$": "$.instanceId",
+                  "taskToken.$": "$$.Task.Token"
+                }
+              },
+              "TimeoutSeconds": 3600,
+              "ResultPath": "$.approval",
+              "Catch": [
+                {
+                  "ErrorEquals": [
+                    "States.ALL"
+                  ],
+                  "ResultPath": "$.error",
+                  "Next": "EscalateToOnCall"
+                }
+              ],
+              "Next": "ResizeViaRunbook"
+            },
+            "ResizeViaRunbook": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::aws-sdk:ssm:startAutomationExecution",
+              "Parameters": {
+                "DocumentName": "AWS-ResizeInstance",
+                "Parameters": {
+                  "InstanceId.$": "States.Array($.instanceId)",
+                  "InstanceType": [
+                    "t3.small"
+                  ],
+                  "AutomationAssumeRole": [
+                    "${AutomationRoleArn}"
+                  ]
+                }
+              },
+              "ResultPath": "$.resize",
+              "Catch": [
+                {
+                  "ErrorEquals": [
+                    "States.ALL"
+                  ],
+                  "ResultPath": "$.error",
+                  "Next": "EscalateToOnCall"
+                }
+              ],
+              "End": true
+            },
+            "EscalateToOnCall": {
+              "Type": "Task",
+              "Resource": "arn:aws:states:::sns:publish",
+              "Parameters": {
+                "TopicArn": "${OnCallTopicArn}",
+                "Subject": "Automated remediation needs a person",
+                "Message.$": "States.Format('Instance {} needs manual attention. Execution: {}', $.instanceId, $$.Execution.Id)"
+              },
+              "ResultPath": null,
+              "Next": "Escalated"
+            },
+            "Escalated": {
+              "Type": "Fail",
+              "Error": "Escalated",
+              "Cause": "Handed to the on-call team"
+            },
+            "Healthy": {
+              "Type": "Succeed"
+            }
+          }
+        }
+
+Outputs:
+  RunbookName: {Value: !Ref SnapshotAndRestartDoc}
+  StateMachineArn: {Value: !Ref RemediationStateMachine}

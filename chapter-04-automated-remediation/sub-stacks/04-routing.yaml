@@ -1,0 +1,78 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Ch04 sub-stack 4/4: StatusCheckFailed alarm and the EventBridge rule that starts the workflow (input transformer, retry policy, DLQ). Depends on 01, 02, 03.'
+Parameters:
+  InstanceId: {Type: String}
+  StateMachineArn: {Type: String}
+  DlqArn: {Type: String}
+  DlqUrl: {Type: String}
+Resources:
+  StatusCheckAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-StatusCheckFailed'
+      Namespace: AWS/EC2
+      MetricName: StatusCheckFailed_Instance
+      Dimensions: [{Name: InstanceId, Value: !Ref InstanceId}]
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 2
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+
+  EventRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - {Effect: Allow, Principal: {Service: events.amazonaws.com}, Action: sts:AssumeRole}
+      Policies:
+        - PolicyName: StartWorkflow
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - {Effect: Allow, Action: states:StartExecution, Resource: !Ref StateMachineArn}
+
+  AlarmToWorkflowRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: !Sub '${AWS::StackName}-alarm-to-workflow'
+      Description: Starts the graduated remediation workflow when this stack's alarm enters ALARM.
+      EventPattern:
+        source: [aws.cloudwatch]
+        detail-type: [CloudWatch Alarm State Change]
+        detail:
+          alarmName: [!Ref StatusCheckAlarm]
+          state:
+            value: [ALARM]
+      Targets:
+        - Id: GraduatedRemediation
+          Arn: !Ref StateMachineArn
+          RoleArn: !GetAtt EventRole.Arn
+          InputTransformer:
+            InputPathsMap:
+              instance: $.detail.configuration.metrics[0].metricStat.metric.dimensions.InstanceId
+            InputTemplate: '{"instanceId": <instance>}'
+          RetryPolicy:
+            MaximumRetryAttempts: 2
+            MaximumEventAgeInSeconds: 3600
+          DeadLetterConfig:
+            Arn: !Ref DlqArn
+
+  RemediationDLQPolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues: [!Ref DlqUrl]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {Service: events.amazonaws.com}
+            Action: sqs:SendMessage
+            Resource: !Ref DlqArn
+            Condition:
+              ArnEquals: {aws:SourceArn: !GetAtt AlarmToWorkflowRule.Arn}
+
+Outputs:
+  RuleName: {Value: !Ref AlarmToWorkflowRule}
+  AlarmName: {Value: !Ref StatusCheckAlarm}

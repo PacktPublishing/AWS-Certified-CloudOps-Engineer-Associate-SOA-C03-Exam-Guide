@@ -1,0 +1,19 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Ch08 sub-stack 3/3: account-level IAM Access Analyzer (external access findings) and a bucket to
+  share for a sample finding. Independent. The account password policy has no CloudFormation
+  resource type; set it with: aws iam update-account-password-policy --minimum-password-length 14
+  --require-symbols --require-numbers --require-uppercase-characters --require-lowercase-characters
+  --allow-users-to-change-password --password-reuse-prevention 5
+Resources:
+  Analyzer:
+    Type: AWS::AccessAnalyzer::Analyzer
+    Properties: {Type: ACCOUNT}
+  AuditBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - {ServerSideEncryptionByDefault: {SSEAlgorithm: AES256}}
+Outputs:
+  AnalyzerArn: {Value: !Ref Analyzer}

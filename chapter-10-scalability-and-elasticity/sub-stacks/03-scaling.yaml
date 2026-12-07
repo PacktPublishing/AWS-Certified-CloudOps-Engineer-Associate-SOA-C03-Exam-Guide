@@ -1,0 +1,16 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Ch10 sub-stack 3/3 (optional - the book creates this policy in the console): target tracking on Average CPU utilization, target 50, instance warmup 120 seconds. Depends on 02-compute (lab-asg).'
+Parameters:
+  AsgName: {Type: String, Default: lab-asg}
+Resources:
+  TargetTracking:
+    Type: AWS::AutoScaling::ScalingPolicy
+    Properties:
+      AutoScalingGroupName: !Ref AsgName
+      PolicyType: TargetTrackingScaling
+      EstimatedInstanceWarmup: 120
+      TargetTrackingConfiguration:
+        PredefinedMetricSpecification: {PredefinedMetricType: ASGAverageCPUUtilization}
+        TargetValue: 50.0
+Outputs:
+  PolicyArn: {Value: !Ref TargetTracking}

@@ -1,0 +1,21 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Ch10 sub-stack 1/3: VPC + IGW + 3 public subnets + route table. No dependencies.'
+Parameters:
+  VpcCidr: {Type: String, Default: 10.50.0.0/16}
+Resources:
+  VPC:
+    Type: AWS::EC2::VPC
+    Properties: {CidrBlock: !Ref VpcCidr, EnableDnsSupport: true, EnableDnsHostnames: true}
+  IGW: {Type: AWS::EC2::InternetGateway}
+  IGWAttach: {Type: AWS::EC2::VPCGatewayAttachment, Properties: {VpcId: !Ref VPC, InternetGatewayId: !Ref IGW}}
+  SubnetA: {Type: AWS::EC2::Subnet, Properties: {VpcId: !Ref VPC, CidrBlock: 10.50.1.0/24, AvailabilityZone: !Select [0, !GetAZs ''], MapPublicIpOnLaunch: true}}
+  SubnetB: {Type: AWS::EC2::Subnet, Properties: {VpcId: !Ref VPC, CidrBlock: 10.50.2.0/24, AvailabilityZone: !Select [1, !GetAZs ''], MapPublicIpOnLaunch: true}}
+  SubnetC: {Type: AWS::EC2::Subnet, Properties: {VpcId: !Ref VPC, CidrBlock: 10.50.3.0/24, AvailabilityZone: !Select [2, !GetAZs ''], MapPublicIpOnLaunch: true}}
+  RouteTable: {Type: AWS::EC2::RouteTable, Properties: {VpcId: !Ref VPC}}
+  Route: {Type: AWS::EC2::Route, DependsOn: IGWAttach, Properties: {RouteTableId: !Ref RouteTable, DestinationCidrBlock: 0.0.0.0/0, GatewayId: !Ref IGW}}
+  AssocA: {Type: AWS::EC2::SubnetRouteTableAssociation, Properties: {SubnetId: !Ref SubnetA, RouteTableId: !Ref RouteTable}}
+  AssocB: {Type: AWS::EC2::SubnetRouteTableAssociation, Properties: {SubnetId: !Ref SubnetB, RouteTableId: !Ref RouteTable}}
+  AssocC: {Type: AWS::EC2::SubnetRouteTableAssociation, Properties: {SubnetId: !Ref SubnetC, RouteTableId: !Ref RouteTable}}
+Outputs:
+  VpcId: {Value: !Ref VPC}
+  SubnetIds: {Value: !Join [',', [!Ref SubnetA, !Ref SubnetB, !Ref SubnetC]]}

@@ -1,0 +1,99 @@
+{
+  "Comment": "CloudOps Book, Chapter 4 (Figure 4.9): reboot, verify, and escalate through an approval gate. Input: {\"instanceId\": \"i-...\"}. Replace 123456789012 and the function name if yours differ.",
+  "StartAt": "CheckRecentReboot",
+  "States": {
+    "CheckRecentReboot": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::lambda:invoke",
+      "Parameters": {
+        "FunctionName": "arn:aws:lambda:us-east-1:123456789012:function:CheckRecentReboot",
+        "Payload": { "instanceId.$": "$.instanceId" }
+      },
+      "ResultSelector": { "recentlyRebooted.$": "$.Payload.recentlyRebooted" },
+      "ResultPath": "$.check",
+      "Retry": [{ "ErrorEquals": ["Lambda.ServiceException", "Lambda.TooManyRequestsException"],
+                  "IntervalSeconds": 2, "MaxAttempts": 3, "BackoffRate": 2 }],
+      "Next": "RebootedWithinHour"
+    },
+    "RebootedWithinHour": {
+      "Type": "Choice",
+      "Choices": [{ "Variable": "$.check.recentlyRebooted", "BooleanEquals": true, "Next": "EscalateToOnCall" }],
+      "Default": "RebootInstance"
+    },
+    "RebootInstance": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:ec2:rebootInstances",
+      "Parameters": { "InstanceIds.$": "States.Array($.instanceId)" },
+      "ResultPath": null,
+      "Retry": [{ "ErrorEquals": ["States.TaskFailed"], "IntervalSeconds": 5, "MaxAttempts": 2, "BackoffRate": 2 }],
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "EscalateToOnCall" }],
+      "Next": "WaitFiveMinutes"
+    },
+    "WaitFiveMinutes": {
+      "Type": "Wait",
+      "Seconds": 300,
+      "Next": "CheckInstanceStatus"
+    },
+    "CheckInstanceStatus": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:ec2:describeInstanceStatus",
+      "Parameters": { "InstanceIds.$": "States.Array($.instanceId)" },
+      "ResultSelector": { "statuses.$": "$.InstanceStatuses" },
+      "ResultPath": "$.status",
+      "Next": "IsHealthy"
+    },
+    "IsHealthy": {
+      "Type": "Choice",
+      "Choices": [{
+        "And": [
+          { "Variable": "$.status.statuses[0].InstanceStatus.Status", "IsPresent": true },
+          { "Variable": "$.status.statuses[0].InstanceStatus.Status", "StringEquals": "ok" },
+          { "Variable": "$.status.statuses[0].SystemStatus.Status", "StringEquals": "ok" }
+        ],
+        "Next": "Healthy"
+      }],
+      "Default": "RequestApproval"
+    },
+    "RequestApproval": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::sns:publish.waitForTaskToken",
+      "Parameters": {
+        "TopicArn": "arn:aws:sns:us-east-1:123456789012:remediation-approvals",
+        "Message": { "instanceId.$": "$.instanceId", "taskToken.$": "$$.Task.Token" }
+      },
+      "TimeoutSeconds": 3600,
+      "ResultPath": "$.approval",
+      "Catch": [{ "ErrorEquals": ["States.ALL"],
+                  "ResultPath": "$.error", "Next": "EscalateToOnCall" }],
+      "Next": "ResizeViaRunbook"
+    },
+    "ResizeViaRunbook": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::aws-sdk:ssm:startAutomationExecution",
+      "Parameters": {
+        "DocumentName": "AWS-ResizeInstance",
+        "Parameters": {
+          "InstanceId.$": "States.Array($.instanceId)",
+          "InstanceType": ["t3.small"],
+          "AutomationAssumeRole": ["arn:aws:iam::123456789012:role/AutomationRole"]
+        }
+      },
+      "ResultPath": "$.resize",
+      "Catch": [{ "ErrorEquals": ["States.ALL"], "ResultPath": "$.error", "Next": "EscalateToOnCall" }],
+      "End": true
+    },
+    "EscalateToOnCall": {
+      "Type": "Task",
+      "Resource": "arn:aws:states:::sns:publish",
+      "Parameters": {
+        "TopicArn": "arn:aws:sns:us-east-1:123456789012:remediation-oncall",
+        "Subject": "Automated remediation needs a person",
+        "Message.$": "States.Format('Instance {} needs manual attention. Execution: {}', $.instanceId, $$.Execution.Id)"
+      },
+      "ResultPath": null,
+      "Next": "Escalated"
+    },
+    "Escalated": { "Type": "Fail", "Error": "Escalated", "Cause": "Handed to the on-call team" },
+    "Healthy": { "Type": "Succeed" }
+  }
+}

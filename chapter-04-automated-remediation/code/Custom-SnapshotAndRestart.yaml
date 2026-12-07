@@ -1,0 +1,88 @@
+# CloudOps Book, Chapter 4 ("Writing a custom runbook", Figure 4.13).
+# Register it in Systems Manager > Documents > Create document > Automation, name it
+# Custom-SnapshotAndRestart, and paste this YAML into the editor.
+schemaVersion: '0.3'
+description: Snapshot the root volume, get approval, restart, and verify status checks.
+assumeRole: '{{ AutomationAssumeRole }}'
+parameters:
+  InstanceId:
+    type: String
+    description: The instance to restart.
+    allowedPattern: '^i-[a-z0-9]{8,17}$'
+  AutomationAssumeRole:
+    type: AWS::IAM::Role::Arn
+    description: The role that Automation assumes to run the steps.
+  ApproverArn:
+    type: String
+    description: ARN of the IAM user or role that must approve the restart.
+mainSteps:
+  - name: GetRootVolume
+    action: aws:executeAwsApi
+    onFailure: Abort
+    inputs:
+      Service: ec2
+      Api: DescribeInstances
+      InstanceIds: ['{{ InstanceId }}']
+    outputs:
+      # First block device mapping = root volume on standard AMIs. A production version
+      # would match against RootDeviceName instead.
+      - Name: VolumeId
+        Selector: $.Reservations[0].Instances[0].BlockDeviceMappings[0].Ebs.VolumeId
+        Type: String
+  - name: SnapshotRootVolume
+    action: aws:executeAwsApi
+    onFailure: Abort
+    inputs:
+      Service: ec2
+      Api: CreateSnapshot
+      VolumeId: '{{ GetRootVolume.VolumeId }}'
+      Description: 'Pre-restart snapshot of {{ InstanceId }} ({{ automation:EXECUTION_ID }})'
+    outputs:
+      - Name: SnapshotId
+        Selector: $.SnapshotId
+        Type: String
+  - name: WaitForSnapshot
+    action: aws:waitForAwsResourceProperty
+    timeoutSeconds: 1800
+    onFailure: Abort
+    inputs:
+      Service: ec2
+      Api: DescribeSnapshots
+      SnapshotIds: ['{{ SnapshotRootVolume.SnapshotId }}']
+      PropertySelector: $.Snapshots[0].State
+      DesiredValues: [completed]
+  - name: ApproveRestart
+    action: aws:approve
+    timeoutSeconds: 3600
+    onFailure: Abort
+    inputs:
+      Message: 'Approve restart of {{ InstanceId }}? Snapshot {{ SnapshotRootVolume.SnapshotId }} is ready.'
+      Approvers: ['{{ ApproverArn }}']
+      MinRequiredApprovals: 1
+  - name: RestartInstance
+    action: aws:executeAutomation
+    inputs:
+      DocumentName: AWS-RestartEC2Instance
+      RuntimeParameters:
+        InstanceId: ['{{ InstanceId }}']
+        AutomationAssumeRole: '{{ AutomationAssumeRole }}'
+  - name: VerifyStatusChecks
+    action: aws:executeScript
+    timeoutSeconds: 600
+    inputs:
+      Runtime: python3.11
+      Handler: verify
+      InputPayload:
+        InstanceId: '{{ InstanceId }}'
+      Script: |-
+        import boto3
+        def verify(events, context):
+            ec2 = boto3.client('ec2')
+            waiter = ec2.get_waiter('instance_status_ok')
+            waiter.wait(InstanceIds=[events['InstanceId']],
+                        WaiterConfig={'Delay': 15, 'MaxAttempts': 36})
+            return {'status': 'ok'}
+    outputs:
+      - Name: Result
+        Selector: $.Payload.status
+        Type: String
