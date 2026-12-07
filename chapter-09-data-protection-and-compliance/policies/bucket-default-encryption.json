@@ -1,0 +1,10 @@
+{
+  "Rules": [{
+    "ApplyServerSideEncryptionByDefault": {
+      "SSEAlgorithm": "aws:kms",
+      "KMSMasterKeyID": "alias/cloudops-book-data-key"
+    },
+    "BucketKeyEnabled": true,
+    "BlockedEncryptionTypes": { "EncryptionType": ["SSE-C"] }
+  }]
+}

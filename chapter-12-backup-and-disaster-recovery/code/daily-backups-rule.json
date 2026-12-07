@@ -1,0 +1,15 @@
+{
+  "RuleName": "DailyBackups",
+  "TargetBackupVaultName": "prod-vault",
+  "ScheduleExpression": "cron(0 5 * * ? *)",
+  "StartWindowMinutes": 60,
+  "CompletionWindowMinutes": 480,
+  "Lifecycle": {
+    "MoveToColdStorageAfterDays": 30,
+    "DeleteAfterDays": 365
+  },
+  "CopyActions": [{
+    "DestinationBackupVaultArn": "arn:aws:backup:us-west-2:123456789012:backup-vault:dr-vault",
+    "Lifecycle": { "DeleteAfterDays": 90 }
+  }]
+}

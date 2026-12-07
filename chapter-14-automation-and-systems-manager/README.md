@@ -1,6 +1,6 @@
 # Chapter 14 - Automating Fleet and Container Operations
 
-The chapter text calls this the **ch14** folder of the book's repository ("the code examples for
+The chapter text refers to this folder (`chapter-14-automation-and-systems-manager`) in the book's GitHub repository ("the code examples for
 this chapter").
 
 ## Hands-on lab: operating a private instance with Systems Manager
@@ -18,7 +18,7 @@ same names; `sub-stacks/01-identity-compute.yaml` creates the instance, role, an
 | Automation | role with AmazonSSMAutomationRole, AWS-owned runbook `AWS-CreateImage` | `Lab-AutomationRole` |
 
 ```bash
-lab/lab-steps.sh prepare <vpc-id> <private-subnet-id>   # the Chapter 6 lab network works
+lab/lab-steps.sh prepare <vpc-id> <private-subnet-id>   # private subnet: NAT route, or endpoints (below)
 lab/lab-steps.sh prefs       # log group + SSM-SessionManagerRunShell preferences
 lab/lab-steps.sh session     # needs the Session Manager plugin; Figure 14.16 afterwards
 lab/lab-steps.sh scan
@@ -26,12 +26,22 @@ lab/lab-steps.sh image       # AWS-CreateImage with Lab-AutomationRole
 lab/lab-steps.sh cleanup     # then deregister the AMI and delete its snapshot
 ```
 
+Network path (book step 3): the private subnet needs a NAT gateway route or, endpoints only,
+interface endpoints for `ssm`, `ssmmessages`, and `logs` (private DNS on, TCP 443 allowed from the
+instance's security group) plus an S3 gateway endpoint. The Chapter 6 lab network has `ssm`,
+`ssmmessages`, and the S3 gateway endpoint; add a `logs` interface endpoint before you stream
+session logs to `/ssm/lab-sessions`.
+
 `lab/lab-tag-patch-state.yaml` is an optional extra runbook (tags an instance with its patch
 scan state through `aws:executeScript`); it is not part of the book's lab.
 
 ## Code referenced in the chapter (`code/`)
 
-`code/Ops-DiskCleanup.yaml`: the runbook described in "Automating operations with runbooks"
+`code/start-session-dev-only-policy.json`: the IAM policy from "Controlling who can start sessions"
+(start sessions only on instances tagged `Environment = dev`, with the default shell document, and
+manage only your own sessions). `111122223333` is the chapter's placeholder account.
+
+`code/Ops-DiskCleanup.yaml`: the runbook described in "Automating operations with runbooks, Parameter Store, and State Manager"
 (parameters InstanceId, AutomationAssumeRole, Approver, RetentionDays; steps getEnvironment,
 routeByEnvironment, approveProdChange, cleanupLogs, verifyDiskSpace). Replace the placeholder
 `NotificationArn` with a topic whose name starts with `Automation`. The screenshot stack

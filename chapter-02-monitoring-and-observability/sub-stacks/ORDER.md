@@ -15,5 +15,6 @@ Deploy in this order. Each file is an independent stack; pass outputs as paramet
 
 Delete in reverse order: a composite alarm must be deleted before the alarms in its rule.
 `template.yaml` and `lab/template.yaml` deploy the same resources as one stack.
-These sub-stacks split the optional complete stack. The book's lab deploys only
-`lab/metric-publisher.yaml` and builds the alarms in the console (see ../README.md).
+These sub-stacks split the optional complete stack. The book's lab deploys no stack: it
+publishes the data with two `put-metric-data` calls and builds the alarms in the console
+(see ../README.md).

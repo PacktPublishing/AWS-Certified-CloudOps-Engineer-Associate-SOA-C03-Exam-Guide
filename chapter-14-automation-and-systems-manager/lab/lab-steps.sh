@@ -1,8 +1,9 @@
 #!/bin/bash
 # CloudOps Book, Chapter 14 hands-on lab - OPTIONAL CLI shortcut.
 # "Operating a private instance with Systems Manager". The book does every step in the console.
-# Prerequisite: a private subnet with a NAT route, or the ssm/ssmmessages interface endpoints plus
-# the S3 gateway endpoint (the Chapter 6 lab network works).
+# Prerequisite: a private subnet with a NAT route, or interface endpoints for ssm, ssmmessages, and
+# logs (private DNS on) plus an S3 gateway endpoint. The Chapter 6 lab network needs a logs
+# interface endpoint added for session logging.
 #
 # Usage: ./lab-steps.sh prepare <vpc-id> <private-subnet-id> | prefs | session | scan | image | cleanup
 set -euo pipefail

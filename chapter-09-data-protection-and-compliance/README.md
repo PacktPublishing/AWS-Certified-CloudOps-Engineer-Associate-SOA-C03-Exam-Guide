@@ -21,6 +21,22 @@ lab/lab-steps.sh cleanup <suffix>                  # 7-day secret recovery windo
 Or deploy `template.yaml` with `EnableExtras=false` for the lab core only (set
 `EnableGuardDuty=false` if GuardDuty is already on in the Region).
 
+## Policies and examples from the chapter (`policies/`)
+
+The chapter's Technical requirements point here for its policies and templates. Account IDs
+(`111122223333`) and names are the chapter's placeholders; replace them before you use a file.
+
+| File | Chapter section | Use it with |
+|---|---|---|
+| `tag-policy.json` | Implementing a classification scheme with tags: the `DataClassification` tag policy, enforced for S3 buckets and KMS keys | Organizations > Policies > Tag policies |
+| `key-policy-statements.json` | Key policies, IAM policies, and grants: the default `EnableIAMUserPermissions` statement and the `kms:ViaService` statement (the chapter shows them separately; here they sit in one policy document) | KMS > key > Key policy |
+| `bucket-default-encryption.json` | S3 server-side encryption: SSE-KMS with an S3 Bucket Key and SSE-C blocked, for a Restricted bucket | `aws s3api put-bucket-encryption --bucket <name> --server-side-encryption-configuration file://policies/bucket-default-encryption.json` |
+| `data-protection-conformance-pack.yaml` | Conformance packs and compliance scores: `s3-bucket-ssl-requests-only` and `encrypted-volumes` | `aws configservice put-conformance-pack --conformance-pack-name data-protection-baseline --template-body file://policies/data-protection-conformance-pack.yaml` |
+| `unencrypted-volumes-query.sql` | Querying compliance across accounts: every unencrypted EBS volume | Config > Advanced queries (choose your aggregator) |
+
+The lab's bucket policy and event pattern are in `lab/` (`deny-insecure-transport.json`,
+`guardduty-high-severity-pattern.json`).
+
 ## Complete stack (optional) and screenshots
 
 `template.yaml` with `EnableExtras=true` also enables Macie, Security Hub CSPM with the AWS

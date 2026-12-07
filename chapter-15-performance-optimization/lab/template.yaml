@@ -1,176 +1,86 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >-
-  CloudOps Book, Chapter 15 - Performance Optimization for Compute, Storage, and Databases.
-  OPTIONAL practice stack: the chapter has no hands-on lab and works in the console, so this stack
-  only gives you resources to look at while you read: an instance, a spread placement group, a gp2
-  data volume to modify to gp3 (Figure 15.6), an S3 bucket with Transfer Acceleration and the
-  chapter's reports/ lifecycle rule (Figure 15.9), an EFS file system with lifecycle management
-  (Figure 15.11), a DynamoDB table, and optionally an RDS instance (EnableRDS=true). Compute
-  Optimizer enrollment has no CloudFormation resource type; lab/lab-steps.sh enrolls with the CLI.
+  CloudOps Book, Chapter 15 hands-on lab "Moving a gp2 volume to gp3 with Elastic Volumes" - OPTIONAL
+  stack. Deploy with VolumeType=gp2: ebs-lab-instance (t3.micro, Amazon Linux 2023, no key pair), a
+  100 GiB gp2 data volume attached to it, and the ebs-lab-burst-low alarm. Update the stack with
+  VolumeType=gp3: CloudFormation changes the volume in place with Elastic Volumes (the volume stays
+  attached), sets 3,000 IOPS and 125 MiB/s, and swaps the alarm for ebs-lab-throughput-limit. The
+  book does every step in the console. Use us-east-1.
 
 Parameters:
+  VolumeType:
+    Type: String
+    Default: gp2
+    AllowedValues: [gp2, gp3]
+    Description: gp2 for the start of the lab; update the stack to gp3 for the Elastic Volumes change.
   LatestAmiId:
     Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
     Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
-  EnableRDS:
-    Type: String
-    Default: 'false'
-    AllowedValues: ['true', 'false']
-  DBPassword:
-    Type: String
-    NoEcho: true
-    Default: ChangeMe12345!
-    Description: Master password for the optional lab RDS instance (only used when EnableRDS=true).
 
 Conditions:
-  UseRDS: !Equals [!Ref EnableRDS, 'true']
+  IsGp3: !Equals [!Ref VolumeType, gp3]
+  IsGp2: !Equals [!Ref VolumeType, gp2]
 
 Resources:
-  TestInstance:
+  LabInstance:
     Type: AWS::EC2::Instance
     Properties:
       ImageId: !Ref LatestAmiId
       InstanceType: t3.micro
       Tags:
-        - Key: Name
-          Value: ch15-lab-instance
-        - Key: Environment
-          Value: lab
-
-  SpreadPG:
-    Type: AWS::EC2::PlacementGroup
-    Properties:
-      Strategy: spread
+        - {Key: Name, Value: ebs-lab-instance}
+        - {Key: Project, Value: soa-c03-lab}
 
   DataVolume:
     Type: AWS::EC2::Volume
     Properties:
-      AvailabilityZone: !GetAtt TestInstance.AvailabilityZone
-      Size: 8
-      VolumeType: gp2
+      AvailabilityZone: !GetAtt LabInstance.AvailabilityZone
+      Size: 100
+      VolumeType: !Ref VolumeType
+      Iops: !If [IsGp3, 3000, !Ref AWS::NoValue]
+      Throughput: !If [IsGp3, 125, !Ref AWS::NoValue]
       Tags:
-        - Key: Name
-          Value: ch15-lab-data
+        - {Key: Name, Value: ebs-lab-data}
+        - {Key: Project, Value: soa-c03-lab}
 
-  VolumeAttachment:
+  DataVolumeAttachment:
     Type: AWS::EC2::VolumeAttachment
     Properties:
-      Device: /dev/sdf
-      InstanceId: !Ref TestInstance
+      InstanceId: !Ref LabInstance
       VolumeId: !Ref DataVolume
+      Device: /dev/sdf
 
-  LabBucket:
-    Type: AWS::S3::Bucket
-    Properties:
-      AccelerateConfiguration:
-        AccelerationStatus: Enabled
-      LifecycleConfiguration:
-        Rules:
-          - Id: reports-tiering-and-expiration
-            Status: Enabled
-            Prefix: reports/
-            Transitions:
-              - StorageClass: STANDARD_IA
-                TransitionInDays: 30
-              - StorageClass: GLACIER
-                TransitionInDays: 90
-            ExpirationInDays: 2555
-            AbortIncompleteMultipartUpload:
-              DaysAfterInitiation: 7
-      VersioningConfiguration:
-        Status: Enabled
-      Tags:
-        - Key: Environment
-          Value: lab
-
-  LabFileSystem:
-    Type: AWS::EFS::FileSystem
-    Properties:
-      PerformanceMode: generalPurpose
-      LifecyclePolicies:
-        - TransitionToIA: AFTER_7_DAYS
-      FileSystemTags:
-        - Key: Name
-          Value: ch15-lab-efs
-
-  LabTable:
-    Type: AWS::DynamoDB::Table
-    Properties:
-      BillingMode: PAY_PER_REQUEST
-      AttributeDefinitions:
-        - AttributeName: pk
-          AttributeType: S
-      KeySchema:
-        - AttributeName: pk
-          KeyType: HASH
-
-  DbAlertsTopic:
-    Type: AWS::SNS::Topic
-    Properties:
-      DisplayName: ch15-lab-db-alerts
-
-  LabDBParamGroup:
-    Type: AWS::RDS::DBParameterGroup
-    Condition: UseRDS
-    Properties:
-      Description: ch15 lab custom params
-      Family: postgres16
-      Parameters:
-        log_min_duration_statement: '1000'
-
-  LabDB:
-    Type: AWS::RDS::DBInstance
-    Condition: UseRDS
-    Properties:
-      DBInstanceClass: db.t4g.micro
-      Engine: postgres
-      AllocatedStorage: '20'
-      MasterUsername: bookadmin
-      MasterUserPassword: !Ref DBPassword
-      DBParameterGroupName: !Ref LabDBParamGroup
-      MonitoringInterval: 15
-      MonitoringRoleArn: !GetAtt EnhancedMonitoringRole.Arn
-
-  EnhancedMonitoringRole:
-    Type: AWS::IAM::Role
-    Condition: UseRDS
-    Properties:
-      AssumeRolePolicyDocument:
-        Version: '2012-10-17'
-        Statement:
-          - Effect: Allow
-            Principal:
-              Service: rds.amazonaws.com
-            Action: sts:AssumeRole
-      ManagedPolicyArns:
-        - arn:aws:iam::aws:policy/service-role/AmazonRDSEnhancedMonitoringRole
-
-  HighConnectionsAlarm:
+  BurstLowAlarm:
     Type: AWS::CloudWatch::Alarm
-    Condition: UseRDS
+    Condition: IsGp2
     Properties:
-      AlarmName: !Sub '${AWS::StackName}-rds-high-connections'
-      Namespace: AWS/RDS
-      MetricName: DatabaseConnections
-      Dimensions:
-        - Name: DBInstanceIdentifier
-          Value: !Ref LabDB
+      AlarmName: ebs-lab-burst-low
+      AlarmDescription: gp2 burst credits running low (Chapter 15 lab). No actions.
+      Namespace: AWS/EBS
+      MetricName: BurstBalance
+      Dimensions: [{Name: VolumeId, Value: !Ref DataVolume}]
       Statistic: Average
       Period: 300
       EvaluationPeriods: 1
-      Threshold: 80
-      ComparisonOperator: GreaterThanThreshold
-      AlarmActions:
-        - !Ref DbAlertsTopic
+      Threshold: 20
+      ComparisonOperator: LessThanThreshold
+
+  ThroughputLimitAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: IsGp3
+    Properties:
+      AlarmName: ebs-lab-throughput-limit
+      AlarmDescription: gp3 volume at its provisioned throughput for 5 minutes (Chapter 15 lab). No actions.
+      Namespace: AWS/EBS
+      MetricName: VolumeThroughputExceededCheck
+      Dimensions: [{Name: VolumeId, Value: !Ref DataVolume}]
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 5
+      DatapointsToAlarm: 5
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
 
 Outputs:
-  InstanceId:
-    Value: !Ref TestInstance
-  BucketName:
-    Value: !Ref LabBucket
-  FileSystemId:
-    Value: !Ref LabFileSystem
-  TableName:
-    Value: !Ref LabTable
-  LabGuide:
-    Value: 'Run lab/lab-steps.sh section by section; each maps to a chapter heading. Figures 15.6, 15.9, 15.11 use this stack.'
+  InstanceId: {Value: !Ref LabInstance}
+  VolumeId: {Value: !Ref DataVolume}

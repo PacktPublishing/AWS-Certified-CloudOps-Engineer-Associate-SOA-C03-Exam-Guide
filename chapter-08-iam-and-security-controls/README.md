@@ -1,6 +1,6 @@
 # Chapter 8 - Identity, Access, and Multi-Account Governance
 
-The chapter text calls this the **ch8** folder of the book's repository ("the lab policy").
+The chapter text refers to this folder (`chapter-08-iam-and-security-controls`) in the book's GitHub repository ("the lab policy").
 
 ## Hands-on lab: capping a role with a permissions boundary
 

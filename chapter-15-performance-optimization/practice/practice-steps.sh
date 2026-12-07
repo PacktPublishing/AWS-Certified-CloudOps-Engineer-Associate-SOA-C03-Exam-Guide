@@ -1,12 +1,12 @@
 #!/bin/bash
-# CloudOps Book, Chapter 15 - OPTIONAL practice walk-through. The chapter has no hands-on lab and
-# works in the console; these sections follow its headings with CLI equivalents. Deploy lab/template.yaml first:
-#   aws cloudformation deploy --stack-name ch15-lab --template-file template.yaml \
+# CloudOps Book, Chapter 15 - OPTIONAL practice walk-through (not the book's hands-on lab, which is in
+# ../lab/). These sections follow the chapter's headings with CLI equivalents. Deploy template.yaml first:
+#   aws cloudformation deploy --stack-name ch15-practice --template-file template.yaml \
 #     --capabilities CAPABILITY_NAMED_IAM --region us-east-1
 # Optional RDS: append --parameter-overrides EnableRDS=true DBPassword='...'
 # Reads IDs from the stack; everything below maps to a chapter section.
 set -euo pipefail
-STACK="${1:-ch15-lab}"
+STACK="${1:-ch15-practice}"
 q() { aws cloudformation describe-stacks --stack-name "$STACK" --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text --region us-east-1; }
 INSTANCE_ID=$(q InstanceId); BUCKET=$(q BucketName); FS_ID=$(q FileSystemId); TABLE=$(q TableName)
 VOLUME_ID=$(aws ec2 describe-volumes --filters Name=tag:Name,Values=ch15-lab-data --query Volumes[0].VolumeId --output text --region us-east-1)
@@ -31,7 +31,7 @@ echo
 echo "== 4. S3 accelerate + lifecycle =="
 aws s3api get-bucket-accelerate-configuration --bucket "$BUCKET" --region us-east-1
 aws s3api get-bucket-lifecycle-configuration --bucket "$BUCKET" --region us-east-1
-echo "reports/ -> STANDARD_IA 30d -> GLACIER 90d -> expire 2555d, abort incomplete uploads after 7d (s3-lifecycle.json, Figure 15.9)."
+echo "reports/ -> STANDARD_IA 30d -> GLACIER 90d -> expire 2555d, abort incomplete uploads after 7d (../code/s3-lifecycle.json, Figure 15.9)."
 echo "Try: echo hello > r.txt && aws s3 cp r.txt s3://$BUCKET/reports/r.txt && aws s3api head-object --bucket $BUCKET --key reports/r.txt"
 echo
 echo "== 5. EFS lifecycle =="

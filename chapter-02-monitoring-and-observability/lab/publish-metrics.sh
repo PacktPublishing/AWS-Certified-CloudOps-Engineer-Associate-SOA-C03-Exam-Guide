@@ -1,8 +1,9 @@
 #!/bin/bash
-# CloudOps Book, Chapter 2 lab - OPTIONAL: publish the two sample QueueDepth values once.
-# The book publishes them with the lab/metric-publisher.yaml stack (book step 1), which
-# repeats every minute. Use this script instead if you prefer the CLI, or when you deploy
-# the complete stack (lab/template.yaml) with PublishSampleData=false.
+# CloudOps Book, Chapter 2 lab - book step 2: publish the two sample QueueDepth values.
+# These are the two put-metric-data calls from the chapter. Run it again in step 13, so both
+# alarms evaluate fresh data. (lab/metric-publisher.yaml is an optional stack that repeats
+# this every minute; the complete stack lab/template.yaml publishes on its own unless
+# PublishSampleData=false.)
 #
 # Usage: ./publish-metrics.sh [app-1 value] [app-2 value]
 #   ./publish-metrics.sh            -> app-1 = 85, app-2 = 20 (as in the book)

@@ -1,0 +1,11 @@
+{
+  "tags": {
+    "DataClassification": {
+      "tag_key": { "@@assign": "DataClassification" },
+      "tag_value": {
+        "@@assign": ["Public", "Internal", "Confidential", "Restricted"]
+      },
+      "enforced_for": { "@@assign": ["s3:bucket", "kms:key"] }
+    }
+  }
+}
