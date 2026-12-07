@@ -1,6 +1,6 @@
 # Chapter 10 - Scalability and Elasticity for Compute, Caching, and Databases
 
-The chapter text calls this the **ch10** folder of the book's repository.
+The chapter text refers to this folder (`chapter-10-scalability-and-elasticity`) in the book's GitHub repository.
 
 ## Hands-on lab: scaling an Auto Scaling group with target tracking
 

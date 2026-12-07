@@ -20,7 +20,7 @@ case "${1:-}" in
   status)   # Figures 11.25 / 11.26
     aws elbv2 describe-target-health --target-group-arn "$TG_ARN" \
       --query 'TargetHealthDescriptions[].[Target.Id,TargetHealth.State,TargetHealth.Reason]' --output table ;;
-  curl)     # the page alternates between the two AZs while both targets are healthy
+  curl)     # while both targets are healthy, responses come from both AZs (the order may vary)
     for _ in $(seq 1 6); do curl -s "http://$DNS/"; echo; done ;;
   break)    # same as "sudo systemctl stop httpd" in the Session Manager session
     run_on_a "systemctl stop httpd"

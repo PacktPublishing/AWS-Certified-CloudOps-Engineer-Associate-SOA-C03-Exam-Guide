@@ -1,40 +1,45 @@
 # Chapter 2 - Monitoring and Observability for AWS Workloads
 
 Sample code for the chapter's hands-on lab, **"From a custom metric to a threshold-based composite
-alarm"**. The book follows console steps: you deploy one small stack that publishes the sample
-data, and you build every alarm yourself in the CloudWatch console. The other files here are
-optional shortcuts.
+alarm"**. The book publishes two data points with the AWS CLI (step 2) and builds every alarm in
+the CloudWatch console. The files here are optional shortcuts that use the same names.
 
 | Resource | Name | Created by |
 |---|---|---|
-| Custom metric | `CloudOpsBook/Lab1` / `QueueDepth`, dimension `Instance=app-1` (85) and `Instance=app-2` (20) | `lab/metric-publisher.yaml` (book step 1) |
-| Metric alarm | `queue-depth-app-1`, `queue-depth-app-2` | You, in the console (Maximum, 1-minute period, Static > 50, missing data ignored, no actions) |
-| Composite alarm | `queue-depth-fleet-warning` | You, in the console: `AT_LEAST(1, ALARM, ("queue-depth-app-1", "queue-depth-app-2"))` |
-| SNS topic (optional) | any topic you are subscribed to | You (book step 10), or the complete stack with `NotificationEmail` |
+| Custom metric | `CloudOpsBook/Lab1` / `QueueDepth`, dimension `Instance=app-1` (85) and `Instance=app-2` (20) | You, with two `put-metric-data` calls (book step 2; `lab/publish-metrics.sh`) |
+| Metric alarm | `queue-depth-app-1`, `queue-depth-app-2` | You, in the console (steps 3-8: Maximum, 1-minute period, Static > 50, missing data ignored, no actions) |
+| Composite alarm | `queue-depth-fleet-warning` | You, in the console (steps 9-12): `AT_LEAST(1, ALARM, ("queue-depth-app-1", "queue-depth-app-2"))` |
+| SNS topic (optional) | any topic you are subscribed to | You (step 11), or the complete stack with `NotificationEmail` |
 
-## The book's path: metric publisher + console
+## The book's path: CLI publish + console
 
-1. Deploy `lab/metric-publisher.yaml` from the CloudFormation console (**Create stack > With new
-   resources (standard) > Upload a template file**) and wait for `CREATE_COMPLETE`. The stack
-   creates only a Lambda function, its role, and a one-minute EventBridge schedule; it publishes
-   `QueueDepth` = 85 for `app-1` and 20 for `app-2` every minute. It creates no alarms.
-
-   CLI equivalent:
+1. Publish the two sample values (book step 2), exactly as the chapter shows:
 
    ```bash
-   aws cloudformation deploy --stack-name cloudops-ch02-lab \
-     --template-file lab/metric-publisher.yaml --capabilities CAPABILITY_IAM --region us-east-1
+   aws cloudwatch put-metric-data --namespace "CloudOpsBook/Lab1" \
+     --metric-name QueueDepth --dimensions Instance=app-1 \
+     --value 85 --unit Count
+   aws cloudwatch put-metric-data --namespace "CloudOpsBook/Lab1" \
+     --metric-name QueueDepth --dimensions Instance=app-2 \
+     --value 20 --unit Count
    ```
 
+   `lab/publish-metrics.sh` runs the same two commands.
 2. Follow the chapter in the CloudWatch console to create `queue-depth-app-1`,
-   `queue-depth-app-2`, and the composite alarm `queue-depth-fleet-warning`.
-3. Clean up as the book describes: composite alarm first, then the two metric alarms, then the
-   stack. `lab/cleanup.sh cloudops-ch02-lab` does all three in that order.
+   `queue-depth-app-2` (steps 3-8), and the composite alarm `queue-depth-fleet-warning`
+   (steps 9-12).
+3. Step 13: publish again (`lab/publish-metrics.sh`) so both alarms evaluate fresh data, then
+   change the rule to `AT_LEAST(2, ...)` and back.
+4. Clean up as the book describes (step 14): composite alarm first, then the two metric alarms.
+   `lab/cleanup.sh` (no argument) does both in that order.
 
-Optional shortcut: `lab/custom-metric-lab.sh` creates the same three alarms with the AWS CLI
-(run it after step 1; `lab/custom-metric-lab.sh 2` repeats the `AT_LEAST(2, ...)` step).
-`lab/publish-metrics.sh` publishes one set of values with `put-metric-data` if you prefer not to
-deploy the publisher stack (the alarms use a 1-minute period, so publish again before you check).
+Optional shortcuts:
+
+- `lab/custom-metric-lab.sh` creates the same three alarms with the AWS CLI (run it after step 2;
+  `lab/custom-metric-lab.sh 2` repeats the `AT_LEAST(2, ...)` part of step 13).
+- `lab/metric-publisher.yaml` is a small stack (a Lambda function on a one-minute schedule) that
+  keeps publishing 85 and 20, so you don't have to rerun `put-metric-data` before each check.
+  Delete it with `lab/cleanup.sh <stack-name>` when you finish.
 
 ## Optional: the complete stack
 
@@ -70,10 +75,10 @@ collide (use `NamePrefix` if you need both).
 ## Files
 
 ```
-lab/metric-publisher.yaml  book step 1: publishes QueueDepth only (no alarms)
-lab/custom-metric-lab.sh   optional CLI shortcut for the console alarm steps
-lab/publish-metrics.sh     optional one-off put-metric-data for app-1 and app-2
-lab/cleanup.sh             book cleanup order: composite, metric alarms, then the stack
+lab/publish-metrics.sh     book step 2: the two put-metric-data calls for app-1 and app-2
+lab/custom-metric-lab.sh   optional CLI shortcut for the console alarm steps (3-12)
+lab/metric-publisher.yaml  optional stack that republishes QueueDepth every minute (no alarms)
+lab/cleanup.sh             book cleanup order: composite alarm, then metric alarms (and a stack, if given)
 lab/template.yaml          optional complete stack (publisher + alarms + composite + SNS)
 template.yaml              same as lab/template.yaml (screenshot stack for Figure 2.13)
 sub-stacks/                the complete stack split into 01-alarms and 02-composite (see ORDER.md)
@@ -81,7 +86,7 @@ sub-stacks/                the complete stack split into 01-alarms and 02-compos
 
 ## Screenshots in this chapter
 
-- **Figure 2.13** (the AT_LEAST rule in the composite alarm editor): with the publisher running
+- **Figure 2.13** (the AT_LEAST rule in the composite alarm editor): with fresh data published
   and the two metric alarms in place, open CloudWatch > Alarms > All alarms > **Create alarm**,
   choose **Alarms** as the data source, search for `queue-depth`, and select both alarms.
 - Figures 2.4, 2.5, 2.11 and 2.12 come from existing resources and need no stack: the anomaly
@@ -94,11 +99,13 @@ sub-stacks/                the complete stack split into 01-alarms and 02-compos
 
 ## Cost and cleanup
 
-The lab costs a few cents a day: two alarms, one composite alarm, two custom metric series, and one
-small Lambda invocation per minute. Delete it when you finish:
+The lab costs a few cents: two alarms, one composite alarm, and two custom metric series (plus one
+small Lambda invocation per minute if you use the optional publisher stack). Delete it when you
+finish:
 
 ```bash
-lab/cleanup.sh cloudops-ch02-lab
+lab/cleanup.sh                     # console build: composite alarm, then the metric alarms
+lab/cleanup.sh cloudops-ch02-lab   # also deletes the optional publisher stack
 ```
 
 Custom metrics can't be deleted; `CloudOpsBook/Lab1` stops incurring charges once nothing publishes

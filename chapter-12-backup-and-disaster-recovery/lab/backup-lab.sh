@@ -26,9 +26,22 @@ case "${1:-}" in
     aws backup list-backup-jobs --by-resource-arn "arn:aws:ec2:${AWS_DEFAULT_REGION}:${ACCOUNT_ID}:instance/${INSTANCE}" \
       --query 'BackupJobs[].[State,RecoveryPointArn,CreationDate]' --output table ;;
   restore)  # Backup vaults > Default > recovery point > Restore, with the original settings
+    # The book restores "with the original IAM role" so Session Manager still works. The CLI only
+    # restores what is in the metadata, so set the original instance profile explicitly. The
+    # restore role needs iam:PassRole on that role (see ../README.md).
     RP="${2:?usage: backup-lab.sh restore <recovery-point-arn>}"
     META=$(aws backup get-recovery-point-restore-metadata --backup-vault-name "$VAULT" \
       --recovery-point-arn "$RP" --query RestoreMetadata --output json)
+    PROFILE=$(aws ec2 describe-instances --instance-ids "$INSTANCE" \
+      --query 'Reservations[0].Instances[0].IamInstanceProfile.Arn' --output text | awk -F/ '{print $NF}')
+    if [ -n "$PROFILE" ] && [ "$PROFILE" != "None" ]; then
+      if command -v jq >/dev/null; then
+        META=$(echo "$META" | jq -c --arg p "$PROFILE" '.IamInstanceProfileName = $p')
+      else
+        echo "jq not found: restore metadata kept as-is. If the restored instance has no instance"
+        echo "profile, attach $PROFILE to it (or restore from the console with the original IAM role)."
+      fi
+    fi
     aws backup start-restore-job --recovery-point-arn "$RP" --iam-role-arn "$ROLE_ARN" \
       --resource-type EC2 --metadata "$META" --query RestoreJobId --output text
     echo "Jobs > Restore jobs: wait for Completed, then check restore-check.txt on the new instance." ;;

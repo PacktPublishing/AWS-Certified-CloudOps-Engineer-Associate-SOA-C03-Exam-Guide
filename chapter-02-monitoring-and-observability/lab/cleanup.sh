@@ -1,11 +1,12 @@
 #!/bin/bash
-# CloudOps Book, Chapter 2 lab: remove everything the lab created (book step 13).
+# CloudOps Book, Chapter 2 lab: remove everything the lab created (book step 14).
 # Usage: ./cleanup.sh [stack-name]
-#   Book path (metric-publisher.yaml stack + alarms built in the console):
-#     deletes the composite alarm first, then the two metric alarms, then the stack.
+#   No stack name (the book's path): deletes the composite alarm first, then the two
+#     metric alarms you built in the console.
+#   Optional publisher stack (metric-publisher.yaml): deletes the alarms in the same
+#     order, then the stack.
 #   Complete stack (lab/template.yaml or template.yaml): the alarms belong to the
 #     stack, so only the stack is deleted.
-#   No stack name: deletes only the alarms built by hand, composite first.
 set -euo pipefail
 STACK="${1:-}"
 

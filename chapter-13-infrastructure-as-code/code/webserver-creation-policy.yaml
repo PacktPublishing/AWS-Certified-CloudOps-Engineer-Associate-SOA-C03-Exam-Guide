@@ -1,0 +1,22 @@
+# Excerpt from Chapter 13: CloudFormation metadata (cfn-init) and a creation signal policy for
+# an EC2 instance. Paste it under Resources in a template that defines the LatestAmiId parameter.
+WebServer:
+  Type: AWS::EC2::Instance
+  CreationPolicy:
+    ResourceSignal:
+      Count: 1
+      Timeout: PT15M
+  Metadata:
+    AWS::CloudFormation::Init:
+      config:
+        packages:
+          yum:
+            nginx: []
+        services:
+          systemd:
+            nginx:
+              enabled: true
+              ensureRunning: true
+  Properties:
+    ImageId: !Ref LatestAmiId
+    InstanceType: t3.micro

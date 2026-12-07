@@ -1,0 +1,12 @@
+Resources:
+  S3BucketSslRequestsOnly:
+    Type: AWS::Config::ConfigRule
+    Properties:
+      ConfigRuleName: s3-bucket-ssl-requests-only
+      Source: { Owner: AWS, SourceIdentifier: S3_BUCKET_SSL_REQUESTS_ONLY }
+  EncryptedVolumes:
+    Type: AWS::Config::ConfigRule
+    Properties:
+      ConfigRuleName: encrypted-volumes
+      Scope: { ComplianceResourceTypes: [AWS::EC2::Volume] }
+      Source: { Owner: AWS, SourceIdentifier: ENCRYPTED_VOLUMES }

@@ -10,10 +10,11 @@ an optional CLI shortcut that creates the same resources with the same names:
 | Book step | Resource | Name |
 |---|---|---|
 | 1 | Role Automation assumes (`AmazonSSMAutomationRole`) | `Ch4LabAutomationRole` |
-| 2 | Role EventBridge assumes (`ssm:StartAutomationExecution` on the `:$DEFAULT` definition, the document, and `automation-execution/*`; `iam:PassRole` on `Ch4LabAutomationRole`) | `Ch4LabEventBridgeRole` |
+| 2 | Role EventBridge assumes (`ssm:StartAutomationExecution` on the AWS-owned document and `automation-execution/*`; `iam:PassRole` on `Ch4LabAutomationRole`) | `Ch4LabEventBridgeRole` |
 | 3 | Alarm: `StatusCheckFailed_Instance`, Maximum, 1 minute, >= 1 for 2 periods, no actions | `Ch4Lab-StatusCheckFailed` |
-| 4 | Rule on the default bus, pattern `lab/event-pattern.json`, target `lab/lab-target.json` | `ch4-lab-restart-on-alarm` |
-| 5-6 | Test: threshold to >= 0, then back to >= 1 | - |
+| 4-5 | Rule on the default bus, pattern `lab/event-pattern.json`, target `lab/lab-target.json` (target ARN `automation-definition/AWS-RestartEC2Instance:$DEFAULT`) | `ch4-lab-restart-on-alarm` |
+| 6-7 | Test: threshold to >= 0, then back to >= 1 | - |
+| 8 | Cleanup: rule, alarm, both roles, then terminate the instance | - |
 
 ```bash
 cd lab
@@ -29,7 +30,7 @@ cd lab
 |---|---|
 | `revoke_open_ingress.py` | Writing a remediation function (`RevokeOpenIngress`: revokes 0.0.0.0/0 and ::/0 rules from `responseElements`, idempotent) |
 | `revoke-open-ingress-role-policy.json` | Scoping execution roles (the least-privilege role in the text) |
-| `sg-open-ingress-pattern.json` | Pattern that sends `AuthorizeSecurityGroupIngress` CloudTrail events to the function |
+| `sg-open-ingress-pattern.json` | Pattern that sends every `AuthorizeSecurityGroupIngress` CloudTrail event to the function. It is deliberately broader than the chapter's `cidrIp` 0.0.0.0/0 example, so IPv6 (::/0) rules reach the function too; the function itself decides what to revoke. |
 | `remediation-state-machine.asl.json` | Designing a graduated remediation workflow (full ASL; Figure 4.9) |
 | `check_recent_reboot.py` | The `CheckRecentReboot` function and its DynamoDB table of recent reboots |
 | `Custom-SnapshotAndRestart.yaml` | Writing a custom runbook (full document; Figure 4.13) |

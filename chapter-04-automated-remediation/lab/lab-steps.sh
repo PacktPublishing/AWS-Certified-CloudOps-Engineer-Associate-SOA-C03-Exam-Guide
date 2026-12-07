@@ -5,10 +5,10 @@
 # with the same names so you can compare, or repeat the lab quickly.
 #
 # Usage:
-#   ./lab-steps.sh setup <instance-id>   roles, alarm, rule, and target (book steps 1-4)
-#   ./lab-steps.sh test                  lowers the threshold to 0 so the alarm enters ALARM (book step 5)
-#   ./lab-steps.sh restore               sets the threshold back to 1 (book step 6)
-#   ./lab-steps.sh cleanup               deletes the rule, alarm, and both roles (not the instance)
+#   ./lab-steps.sh setup <instance-id>   roles, alarm, rule, and target (book steps 1-5)
+#   ./lab-steps.sh test                  lowers the threshold to 0 so the alarm enters ALARM (book step 6)
+#   ./lab-steps.sh restore               sets the threshold back to 1 (book step 7)
+#   ./lab-steps.sh cleanup               deletes the rule, alarm, and both roles (book step 8; not the instance)
 set -euo pipefail
 cd "$(dirname "$0")"
 REGION=us-east-1
@@ -35,14 +35,17 @@ case "${1:-}" in
       '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"ssm.amazonaws.com"},"Action":"sts:AssumeRole"}]}' >/dev/null
     aws iam attach-role-policy --role-name Ch4LabAutomationRole \
       --policy-arn arn:aws:iam::aws:policy/service-role/AmazonSSMAutomationRole
-    # Step 2: the role EventBridge assumes (three StartAutomationExecution resources + PassRole).
+    # Step 2: the role EventBridge assumes. StartAutomationExecution on the AWS-owned document and on
+    # automation-execution/* (AWS is deprecating the automation-definition resource in IAM policies),
+    # plus iam:PassRole on Ch4LabAutomationRole only.
     aws iam create-role --role-name Ch4LabEventBridgeRole --assume-role-policy-document \
       '{"Version":"2012-10-17","Statement":[{"Effect":"Allow","Principal":{"Service":"events.amazonaws.com"},"Action":"sts:AssumeRole"}]}' >/dev/null
     aws iam put-role-policy --role-name Ch4LabEventBridgeRole --policy-name StartRestartRunbook \
-      --policy-document "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"ssm:StartAutomationExecution\",\"Resource\":[\"arn:aws:ssm:${REGION}:${ACCOUNT_ID}:automation-definition/AWS-RestartEC2Instance:\$DEFAULT\",\"arn:aws:ssm:${REGION}::document/AWS-RestartEC2Instance\",\"arn:aws:ssm:${REGION}:${ACCOUNT_ID}:automation-execution/*\"]},{\"Effect\":\"Allow\",\"Action\":\"iam:PassRole\",\"Resource\":\"arn:aws:iam::${ACCOUNT_ID}:role/Ch4LabAutomationRole\"}]}"
+      --policy-document "{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"ssm:StartAutomationExecution\",\"Resource\":[\"arn:aws:ssm:${REGION}::document/AWS-RestartEC2Instance\",\"arn:aws:ssm:${REGION}:${ACCOUNT_ID}:automation-execution/*\"]},{\"Effect\":\"Allow\",\"Action\":\"iam:PassRole\",\"Resource\":\"arn:aws:iam::${ACCOUNT_ID}:role/Ch4LabAutomationRole\"}]}"
     # Step 3: the alarm, with no actions (EventBridge picks up its state change).
     put_alarm "$INSTANCE_ID" 1
-    # Step 4: the rule, with event-pattern.json, and the Automation target with the input transformer.
+    # Steps 4-5: the rule with event-pattern.json, and the Automation target with the input transformer.
+    # The target ARN uses automation-definition/...:$DEFAULT; that ARN only identifies the target.
     aws events put-rule --region "$REGION" --name "$RULE" --event-pattern file://event-pattern.json >/dev/null
     TARGET=$(mktemp)
     sed "s/ACCOUNT_ID/${ACCOUNT_ID}/g; s/REGION/${REGION}/g" lab-target.json > "$TARGET"
@@ -58,7 +61,7 @@ case "${1:-}" in
     ;;
   restore)
     put_alarm "$(alarm_instance)" 1
-    echo "Threshold set back to 1."
+    echo "Threshold set back to 1 (book step 7)."
     ;;
   cleanup)
     aws events remove-targets --region "$REGION" --rule "$RULE" --ids restart-runbook || true

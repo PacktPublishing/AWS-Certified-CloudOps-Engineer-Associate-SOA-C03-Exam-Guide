@@ -16,6 +16,13 @@ drift is introduced by changing the bucket's `Backup` tag from `none` to `hourly
 with a drift-aware change set (`REVERT_DRIFT` in the API). After deleting the stack, empty and
 delete the retained bucket.
 
+## Examples from the chapter (`code/`)
+
+| File | Chapter section |
+|---|---|
+| `stack-policy.json` | Protecting stateful resources: allows all updates except replacing or deleting `AppDatabase` (`aws cloudformation set-stack-policy --stack-name <name> --stack-policy-body file://code/stack-policy.json`) |
+| `webserver-creation-policy.yaml` | Bootstrapping instances with cfn-init and cfn-signal: the `WebServer` excerpt with `AWS::CloudFormation::Init` and a `CreationPolicy` that waits PT15M for one signal (an excerpt to paste under `Resources`) |
+
 ## Screenshot stack (optional)
 
 `template.yaml` (same as `sub-stacks/02-demo-db.yaml`) creates a VPC and a db.t4g.micro

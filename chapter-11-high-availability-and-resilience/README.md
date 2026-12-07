@@ -1,6 +1,6 @@
 # Chapter 11 - High Availability and Resilience
 
-The chapter text calls this the **ch11** folder of the book's repository ("the lab script and
+The chapter text refers to this folder (`chapter-11-high-availability-and-resilience`) in the book's GitHub repository ("the lab script and
 supporting templates").
 
 ## Hands-on lab: watching an ALB route around a failed target
@@ -19,7 +19,7 @@ stack with the same resources, and `lab/failover-test.sh` is an optional helper 
 aws cloudformation deploy --stack-name cloudops-ch11-lab --template-file template.yaml \
   --capabilities CAPABILITY_IAM --region us-east-1
 lab/failover-test.sh status   # both Healthy (Figure 11.25)
-lab/failover-test.sh curl     # the page alternates between the two AZs
+lab/failover-test.sh curl     # responses from both AZs (the order may vary)
 lab/failover-test.sh break    # stops httpd on lab-web-a -> Unhealthy (Figure 11.26)
 lab/failover-test.sh repair   # starts httpd -> Healthy again
 ```

@@ -1,6 +1,6 @@
 # Chapter 6 - AWS Networking Fundamentals
 
-The chapter text calls this the **ch6** folder of the book's repository.
+The chapter text refers to this folder (`chapter-06-vpc-networking-fundamentals`) in the book's GitHub repository.
 
 ## Hands-on lab: private access without a NAT gateway
 

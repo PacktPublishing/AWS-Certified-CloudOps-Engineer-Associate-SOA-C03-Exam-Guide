@@ -1,6 +1,6 @@
 # Chapter 12 - Backup, Restore, and Disaster Recovery
 
-The chapter text calls this the **ch12** folder of the book's repository ("the backup plan,
+The chapter text refers to this folder (`chapter-12-backup-and-disaster-recovery`) in the book's GitHub repository ("the backup plan,
 vault, and resource selection ... as CloudFormation templates").
 
 ## Hands-on lab: backing up and restoring an EC2 instance with AWS Backup
@@ -28,6 +28,18 @@ lab/backup-lab.sh restore <recovery-point-arn>
 Notes on the stack: the book's Default vault exists once you have opened the AWS Backup console
 in the Region (otherwise deploy with `CreateVault=true VaultName=<name>`), and CloudFormation
 creates its own backup role with the same managed policies as `AWSBackupDefaultServiceRole`.
+
+Restoring with the original IAM role (as the book does) needs `iam:PassRole` on that role for the
+restore role. `lab/backup-lab.sh restore` sets the original instance profile in the restore
+metadata; if the restore fails with an authorization error, add `iam:PassRole` for
+`backup-lab-instance`'s role to the restore role, or restore without a role and attach it after.
+
+## Examples from the chapter (`code/`)
+
+| File | Chapter section |
+|---|---|
+| `daily-backups-rule.json` | Backup plans and rules: the `DailyBackups` rule: daily at 05:00 UTC, 1-hour start window, 8-hour completion window, cold storage after 30 days, delete after 365, copy to `dr-vault` in us-west-2 kept 90 days. To deploy it, wrap it in a plan: `{"BackupPlanName": "prod-plan", "Rules": [ <this rule> ]}` and run `aws backup create-backup-plan --backup-plan file://plan.json` (the vaults `prod-vault` and `dr-vault` must exist). |
+| `backup-job-failures-pattern.json` | Investigating failed backup jobs: the EventBridge pattern for FAILED, ABORTED, and EXPIRED backup and copy jobs; target an SNS topic or a Lambda function |
 
 ## Screenshots
 

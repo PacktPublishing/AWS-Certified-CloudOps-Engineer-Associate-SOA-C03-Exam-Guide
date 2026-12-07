@@ -51,10 +51,12 @@ case "${1:-}" in
     echo "Look for CreateSecurityGroup and AuthorizeSecurityGroupIngress (Figure 3.9)."
     ;;
   alarm)
-    # Book step: add another inbound rule; the sg-changes alarm fires within about ten minutes.
+    # Book step: add another inbound rule; the sg-changes alarm fires within about 20 minutes
+    # (CloudTrail can take around 15 minutes to deliver to CloudWatch Logs, then a 5-minute period).
     aws ec2 authorize-security-group-ingress --region "$REGION" --group-id "$(sg_id)" \
       --protocol tcp --port 8443 --cidr 203.0.113.0/24 >/dev/null
-    echo "Added a second rule to $SG_NAME. Watch the alarm in CloudWatch > Alarms."
+    echo "Added a second rule to $SG_NAME. Watch the alarm in CloudWatch > Alarms;"
+    echo "allow about 20 minutes before you troubleshoot."
     ;;
   cleanup)
     # Book cleanup steps 1-2. If you used the complete stack, delete it afterwards (empty the
