@@ -1,0 +1,169 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  CloudOps Book, Chapter 2 lab, sub-stack 1 of 2: the two QueueDepth metric alarms and the optional
+  sample-data publisher. No dependencies.
+
+Parameters:
+  NamePrefix:
+    Type: String
+    Default: ''
+    AllowedPattern: '^[a-zA-Z0-9-]*$'
+    Description: >-
+      Optional prefix for alarm names. Leave empty to use the names in the book
+      (queue-depth-app-1, queue-depth-app-2, queue-depth-fleet-warning).
+  AlarmThreshold:
+    Type: Number
+    Default: 50
+    Description: QueueDepth value above which each instance alarm goes to ALARM.
+  PublishSampleData:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: >-
+      true = a Lambda function publishes App1Value and App2Value every minute.
+      false = publish the data yourself with lab/publish-metrics.sh or lab/metric-publisher.yaml.
+  App1Value:
+    Type: Number
+    Default: 85
+    Description: QueueDepth published for Instance=app-1 (above the threshold by default).
+  App2Value:
+    Type: Number
+    Default: 20
+    Description: QueueDepth published for Instance=app-2 (below the threshold by default).
+
+
+Conditions:
+  PublishData: !Equals [!Ref PublishSampleData, 'true']
+
+Resources:
+  # ------------------------------------------------------------------ metric alarms
+  QueueDepthApp1Alarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${NamePrefix}queue-depth-app-1'
+      AlarmDescription: QueueDepth for app-1 is above the threshold. No action; the composite alarm notifies.
+      Namespace: CloudOpsBook/Lab1
+      MetricName: QueueDepth
+      Dimensions:
+        - Name: Instance
+          Value: app-1
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: !Ref AlarmThreshold
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: ignore
+
+  QueueDepthApp2Alarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmName: !Sub '${NamePrefix}queue-depth-app-2'
+      AlarmDescription: QueueDepth for app-2 is above the threshold. No action; the composite alarm notifies.
+      Namespace: CloudOpsBook/Lab1
+      MetricName: QueueDepth
+      Dimensions:
+        - Name: Instance
+          Value: app-2
+      Statistic: Maximum
+      Period: 60
+      EvaluationPeriods: 1
+      DatapointsToAlarm: 1
+      Threshold: !Ref AlarmThreshold
+      ComparisonOperator: GreaterThanThreshold
+      TreatMissingData: ignore
+
+  # ------------------------------------------------------------------ sample data (optional)
+  PublisherRole:
+    Type: AWS::IAM::Role
+    Condition: PublishData
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole'
+      Policies:
+        - PolicyName: PutLabMetricsOnly
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: cloudwatch:PutMetricData
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    cloudwatch:namespace: CloudOpsBook/Lab1
+
+  PublisherFunction:
+    Type: AWS::Lambda::Function
+    Condition: PublishData
+    Properties:
+      Description: Publishes CloudOpsBook/Lab1 QueueDepth for app-1 and app-2 (Chapter 2 lab).
+      Runtime: python3.13
+      Handler: index.handler
+      Timeout: 10
+      MemorySize: 128
+      Role: !GetAtt PublisherRole.Arn
+      Environment:
+        Variables:
+          APP1_VALUE: !Ref App1Value
+          APP2_VALUE: !Ref App2Value
+      Code:
+        ZipFile: |
+          import os
+          import boto3
+
+          cloudwatch = boto3.client("cloudwatch")
+
+          def handler(event, context):
+              data = []
+              for instance, var in (("app-1", "APP1_VALUE"), ("app-2", "APP2_VALUE")):
+                  data.append({
+                      "MetricName": "QueueDepth",
+                      "Dimensions": [{"Name": "Instance", "Value": instance}],
+                      "Value": float(os.environ[var]),
+                      "Unit": "Count",
+                  })
+              # One request for both data points (batching, as Chapter 2 recommends).
+              cloudwatch.put_metric_data(Namespace="CloudOpsBook/Lab1", MetricData=data)
+              return {"published": len(data)}
+
+  PublisherLogGroup:
+    Type: AWS::Logs::LogGroup
+    Condition: PublishData
+    DeletionPolicy: Delete
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${PublisherFunction}'
+      RetentionInDays: 1
+
+  PublisherSchedule:
+    Type: AWS::Events::Rule
+    Condition: PublishData
+    DependsOn: PublisherLogGroup
+    Properties:
+      Description: Runs the Chapter 2 lab metric publisher every minute.
+      ScheduleExpression: rate(1 minute)
+      State: ENABLED
+      Targets:
+        - Id: publisher
+          Arn: !GetAtt PublisherFunction.Arn
+
+  PublisherInvokePermission:
+    Type: AWS::Lambda::Permission
+    Condition: PublishData
+    Properties:
+      FunctionName: !Ref PublisherFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt PublisherSchedule.Arn
+
+Outputs:
+  App1AlarmName:
+    Value: !Ref QueueDepthApp1Alarm
+  App2AlarmName:
+    Value: !Ref QueueDepthApp2Alarm

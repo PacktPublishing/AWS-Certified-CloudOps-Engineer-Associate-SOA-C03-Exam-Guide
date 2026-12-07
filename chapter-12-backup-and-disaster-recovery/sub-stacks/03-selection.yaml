@@ -1,0 +1,18 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Ch12 sub-stack 3/3: lab-tagged resource assignment (EC2, backup = daily). Depends on 02-vault-plan (and 01 for something to back up).'
+Parameters:
+  PlanId: {Type: String}
+  RoleArn: {Type: String}
+Resources:
+  LabTaggedSelection:
+    Type: AWS::Backup::BackupSelection
+    Properties:
+      BackupPlanId: !Ref PlanId
+      BackupSelection:
+        SelectionName: lab-tagged
+        IamRoleArn: !Ref RoleArn
+        Resources: ['arn:aws:ec2:*:*:instance/*']
+        ListOfTags:
+          - {ConditionType: STRINGEQUALS, ConditionKey: backup, ConditionValue: daily}
+Outputs:
+  SelectionId: {Value: !Ref LabTaggedSelection}

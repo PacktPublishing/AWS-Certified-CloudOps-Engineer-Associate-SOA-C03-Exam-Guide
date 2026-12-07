@@ -1,0 +1,40 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Ch6 sub-stack 1/2: ch06-lab-vpc (10.12.0.0/16), ch06-lab-public-a / ch06-lab-private-a, ch06-lab-igw, ch06-lab-public-rt / ch06-lab-private-rt. No dependencies.'
+Parameters:
+  AvailabilityZone: {Type: 'AWS::EC2::AvailabilityZone::Name', Default: us-east-1a}
+Resources:
+  VPC:
+    Type: AWS::EC2::VPC
+    Properties: {CidrBlock: 10.12.0.0/16, EnableDnsSupport: true, EnableDnsHostnames: true, Tags: [{Key: Name, Value: ch06-lab-vpc}]}
+  PublicSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties: {VpcId: !Ref VPC, CidrBlock: 10.12.1.0/24, AvailabilityZone: !Ref AvailabilityZone, Tags: [{Key: Name, Value: ch06-lab-public-a}]}
+  PrivateSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties: {VpcId: !Ref VPC, CidrBlock: 10.12.11.0/24, AvailabilityZone: !Ref AvailabilityZone, Tags: [{Key: Name, Value: ch06-lab-private-a}]}
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties: {Tags: [{Key: Name, Value: ch06-lab-igw}]}
+  GatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties: {VpcId: !Ref VPC, InternetGatewayId: !Ref InternetGateway}
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties: {VpcId: !Ref VPC, Tags: [{Key: Name, Value: ch06-lab-public-rt}]}
+  PublicDefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: GatewayAttachment
+    Properties: {RouteTableId: !Ref PublicRouteTable, DestinationCidrBlock: 0.0.0.0/0, GatewayId: !Ref InternetGateway}
+  PublicSubnetAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {SubnetId: !Ref PublicSubnetA, RouteTableId: !Ref PublicRouteTable}
+  PrivateRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties: {VpcId: !Ref VPC, Tags: [{Key: Name, Value: ch06-lab-private-rt}]}
+  PrivateSubnetAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: {SubnetId: !Ref PrivateSubnetA, RouteTableId: !Ref PrivateRouteTable}
+Outputs:
+  VpcId: {Value: !Ref VPC}
+  PrivateSubnetId: {Value: !Ref PrivateSubnetA}
+  PrivateRtId: {Value: !Ref PrivateRouteTable}

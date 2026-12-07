@@ -1,0 +1,53 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Ch12 sub-stack 2/3: cloudops-book-daily plan (DailyBackups, 35 days, Default vault) and a backup role. No dependencies.'
+Parameters:
+  VaultName:
+    Type: String
+    Default: Default
+    Description: >-
+      The book uses the Default vault, which AWS Backup creates the first time you open the console
+      in a Region. Pass another name with CreateVault=true if you don't have one.
+  CreateVault:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+Conditions:
+  NewVault: !Equals [!Ref CreateVault, 'true']
+Resources:
+  BackupVault:
+    Type: AWS::Backup::BackupVault
+    Condition: NewVault
+    Properties:
+      BackupVaultName: !Ref VaultName
+
+  # The console's default role is AWSBackupDefaultServiceRole; CloudFormation creates an
+  # equivalent role with the same two managed policies.
+  BackupRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - {Effect: Allow, Principal: {Service: backup.amazonaws.com}, Action: sts:AssumeRole}
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForBackup
+        - arn:aws:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForRestores
+
+  # Same rule as the console's Daily-35day-Retention template.
+  BackupPlan:
+    Type: AWS::Backup::BackupPlan
+    Properties:
+      BackupPlan:
+        BackupPlanName: cloudops-book-daily
+        Rules:
+          - RuleName: DailyBackups
+            TargetBackupVault: !If [NewVault, !Ref BackupVault, !Ref VaultName]
+            ScheduleExpression: cron(0 5 ? * * *)
+            StartWindowMinutes: 480
+            CompletionWindowMinutes: 10080
+            Lifecycle:
+              DeleteAfterDays: 35
+
+Outputs:
+  PlanId: {Value: !Ref BackupPlan}
+  RoleArn: {Value: !GetAtt BackupRole.Arn}

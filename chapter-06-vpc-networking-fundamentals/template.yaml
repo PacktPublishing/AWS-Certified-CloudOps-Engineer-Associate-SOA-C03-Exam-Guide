@@ -1,0 +1,187 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  CloudOps Book, Chapter 6 - AWS Networking Fundamentals. Optional complete stack for the hands-on
+  lab "Private access without a NAT gateway": ch06-lab-vpc (10.12.0.0/16) with ch06-lab-public-a
+  and ch06-lab-private-a in us-east-1a, ch06-lab-igw, ch06-lab-public-rt and ch06-lab-private-rt,
+  the ch06-lab-s3 gateway endpoint on the private route table, the ch06-lab-ssm and
+  ch06-lab-ssmmessages interface endpoints, ch06-lab-instance-role, and (optionally) the
+  ch06-lab-private instance. The book builds the same resources in the console. No NAT gateway.
+  Interface endpoints and the instance are billed by the hour.
+
+Parameters:
+  AvailabilityZone:
+    Type: AWS::EC2::AvailabilityZone::Name
+    Default: us-east-1a
+  CreateInstance:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: false = network and endpoints only; launch ch06-lab-private yourself as in the book.
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+
+Conditions:
+  WithInstance: !Equals [!Ref CreateInstance, 'true']
+
+Resources:
+  VPC:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.12.0.0/16
+      EnableDnsSupport: true
+      EnableDnsHostnames: true
+      Tags: [{Key: Name, Value: ch06-lab-vpc}]
+
+  PublicSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: 10.12.1.0/24
+      AvailabilityZone: !Ref AvailabilityZone
+      Tags: [{Key: Name, Value: ch06-lab-public-a}]
+
+  PrivateSubnetA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: 10.12.11.0/24
+      AvailabilityZone: !Ref AvailabilityZone
+      Tags: [{Key: Name, Value: ch06-lab-private-a}]
+
+  InternetGateway:
+    Type: AWS::EC2::InternetGateway
+    Properties:
+      Tags: [{Key: Name, Value: ch06-lab-igw}]
+
+  GatewayAttachment:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties:
+      VpcId: !Ref VPC
+      InternetGatewayId: !Ref InternetGateway
+
+  # The main route table keeps only the local route (the book names it ch06-lab-main-rt in the
+  # console; CloudFormation can't tag the main route table it doesn't create).
+  PublicRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref VPC
+      Tags: [{Key: Name, Value: ch06-lab-public-rt}]
+
+  PublicDefaultRoute:
+    Type: AWS::EC2::Route
+    DependsOn: GatewayAttachment
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      GatewayId: !Ref InternetGateway
+
+  PublicSubnetAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PublicSubnetA
+      RouteTableId: !Ref PublicRouteTable
+
+  PrivateRouteTable:
+    Type: AWS::EC2::RouteTable
+    Properties:
+      VpcId: !Ref VPC
+      Tags: [{Key: Name, Value: ch06-lab-private-rt}]
+
+  PrivateSubnetAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref PrivateSubnetA
+      RouteTableId: !Ref PrivateRouteTable
+
+  # Gateway endpoint for S3 (free): adds the prefix list route to the private route table (Figure 6.8).
+  S3GatewayEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcEndpointType: Gateway
+      VpcId: !Ref VPC
+      ServiceName: !Sub 'com.amazonaws.${AWS::Region}.s3'
+      RouteTableIds: [!Ref PrivateRouteTable]
+      Tags: [{Key: Name, Value: ch06-lab-s3}]
+
+  EndpointSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: ch06-lab-endpoints
+      GroupDescription: HTTPS from the lab VPC to the interface endpoints
+      VpcId: !Ref VPC
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 10.12.0.0/16}
+
+  SsmEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcEndpointType: Interface
+      VpcId: !Ref VPC
+      ServiceName: !Sub 'com.amazonaws.${AWS::Region}.ssm'
+      PrivateDnsEnabled: true
+      SubnetIds: [!Ref PrivateSubnetA]
+      SecurityGroupIds: [!Ref EndpointSecurityGroup]
+      Tags: [{Key: Name, Value: ch06-lab-ssm}]
+
+  SsmMessagesEndpoint:
+    Type: AWS::EC2::VPCEndpoint
+    Properties:
+      VpcEndpointType: Interface
+      VpcId: !Ref VPC
+      ServiceName: !Sub 'com.amazonaws.${AWS::Region}.ssmmessages'
+      PrivateDnsEnabled: true
+      SubnetIds: [!Ref PrivateSubnetA]
+      SecurityGroupIds: [!Ref EndpointSecurityGroup]
+      Tags: [{Key: Name, Value: ch06-lab-ssmmessages}]
+
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: ch06-lab-instance-role
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - {Effect: Allow, Principal: {Service: ec2.amazonaws.com}, Action: sts:AssumeRole}
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      InstanceProfileName: ch06-lab-instance-role
+      Roles: [!Ref InstanceRole]
+
+  InstanceSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Condition: WithInstance
+    Properties:
+      GroupDescription: ch06-lab-private - no inbound rules
+      VpcId: !Ref VPC
+
+  PrivateInstance:
+    Type: AWS::EC2::Instance
+    Condition: WithInstance
+    DependsOn: [SsmEndpoint, SsmMessagesEndpoint]
+    Properties:
+      ImageId: !Ref LatestAmiId
+      InstanceType: t3.micro
+      IamInstanceProfile: !Ref InstanceProfile
+      NetworkInterfaces:
+        - DeviceIndex: '0'
+          SubnetId: !Ref PrivateSubnetA
+          AssociatePublicIpAddress: false
+          GroupSet: [!Ref InstanceSecurityGroup]
+      Tags: [{Key: Name, Value: ch06-lab-private}]
+
+Outputs:
+  VpcId: {Value: !Ref VPC}
+  PrivateRouteTableId: {Value: !Ref PrivateRouteTable}
+  S3EndpointId: {Value: !Ref S3GatewayEndpoint}
+  InstanceId:
+    Condition: WithInstance
+    Value: !Ref PrivateInstance
+  ScreenshotGuide:
+    Value: >-
+      Fig 6.7: VPC > Your VPCs > ch06-lab-vpc > Resource map. Fig 6.8: Route tables >
+      ch06-lab-private-rt > Routes (S3 prefix list route to the vpce- target).

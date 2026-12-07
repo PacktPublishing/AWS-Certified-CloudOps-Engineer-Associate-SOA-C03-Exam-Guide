@@ -1,0 +1,295 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  CloudOps Book, Chapter 9 - Data Protection, Threat Detection, and Compliance Monitoring. Optional
+  complete stack. Lab core (same names as the book's console lab): KMS key alias/cloudops-book-lab-key
+  (DataClassification=Restricted, 180-day rotation), SSE-KMS + Bucket Key bucket with the
+  DenyInsecureTransport policy, secret cloudops-book/lab-credentials, GuardDuty, the security-oncall
+  topic, and the guardduty-high-severity rule. Screenshot extras: Macie, Security Hub CSPM with the
+  FSBP standard, a strict-order Network Firewall policy, and AWS Config with the
+  s3-bucket-versioning-enabled rule and automatic remediation. GuardDuty, Macie, Security Hub, and
+  Config bill for usage; delete the stack when you finish. Inspector (v2) and EBS encryption by
+  default have no CloudFormation resource type; see README.
+
+Parameters:
+  BucketSuffix:
+    Type: String
+    AllowedPattern: '^[a-z0-9-]{3,30}$'
+    Description: Unique suffix for cloudops-book-lab-bucket-<suffix>.
+  NotificationEmail:
+    Type: String
+    Default: ''
+    Description: Optional. Email subscribed to security-oncall (confirm the subscription).
+  EnableGuardDuty:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: false if GuardDuty is already enabled in this Region (only one detector is allowed).
+  EnableExtras:
+    Type: String
+    Default: 'true'
+    AllowedValues: ['true', 'false']
+    Description: false = lab core only (no Macie, Security Hub, Network Firewall policy, or Config).
+
+Conditions:
+  HasEmail: !Not [!Equals [!Ref NotificationEmail, '']]
+  UseGuardDuty: !Equals [!Ref EnableGuardDuty, 'true']
+  UseExtras: !Equals [!Ref EnableExtras, 'true']
+
+Resources:
+  # ------------------------------------------------------------ lab core
+  LabKey:
+    Type: AWS::KMS::Key
+    Properties:
+      Description: CloudOps Book Chapter 9 lab key
+      EnableKeyRotation: true
+      RotationPeriodInDays: 180
+      PendingWindowInDays: 7
+      Tags: [{Key: DataClassification, Value: Restricted}]
+      KeyPolicy:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: EnableAccountAdmin
+            Effect: Allow
+            Principal: {AWS: !Sub 'arn:aws:iam::${AWS::AccountId}:root'}
+            Action: 'kms:*'
+            Resource: '*'
+
+  LabKeyAlias:
+    Type: AWS::KMS::Alias
+    Properties:
+      AliasName: alias/cloudops-book-lab-key
+      TargetKeyId: !Ref LabKey
+
+  LabBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub 'cloudops-book-lab-bucket-${BucketSuffix}'
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - BucketKeyEnabled: true
+            ServerSideEncryptionByDefault:
+              SSEAlgorithm: aws:kms
+              KMSMasterKeyID: !GetAtt LabKey.Arn
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  LabBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref LabBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: 's3:*'
+            Resource: [!GetAtt LabBucket.Arn, !Sub '${LabBucket.Arn}/*']
+            Condition: {Bool: {aws:SecureTransport: 'false'}}
+
+  LabSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: cloudops-book/lab-credentials
+      KmsKeyId: !Ref LabKey
+      GenerateSecretString:
+        SecretStringTemplate: '{"username":"labuser"}'
+        GenerateStringKey: password
+        PasswordLength: 24
+        ExcludePunctuation: true
+
+  GuardDutyDetector:
+    Type: AWS::GuardDuty::Detector
+    Condition: UseGuardDuty
+    Properties:
+      Enable: true
+      FindingPublishingFrequency: FIFTEEN_MINUTES
+
+  SecurityOnCallTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: security-oncall
+      Subscription: !If [HasEmail, [{Endpoint: !Ref NotificationEmail, Protocol: email}], !Ref AWS::NoValue]
+
+  SecurityOnCallTopicPolicy:
+    Type: AWS::SNS::TopicPolicy
+    Properties:
+      Topics: [!Ref SecurityOnCallTopic]
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AllowEventBridge
+            Effect: Allow
+            Principal: {Service: events.amazonaws.com}
+            Action: sns:Publish
+            Resource: !Ref SecurityOnCallTopic
+            Condition:
+              ArnEquals: {aws:SourceArn: !Sub 'arn:aws:events:${AWS::Region}:${AWS::AccountId}:rule/guardduty-high-severity'}
+
+  GuardDutyHighSeverityRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: guardduty-high-severity
+      Description: GuardDuty findings with severity 7 or higher to security-oncall (Figure 9.14)
+      EventPattern:
+        source: [aws.guardduty]
+        detail-type: [GuardDuty Finding]
+        detail:
+          severity: [{numeric: ['>=', 7]}]
+      State: ENABLED
+      Targets:
+        - Id: security-oncall
+          Arn: !Ref SecurityOnCallTopic
+
+  # ------------------------------------------------------------ screenshot extras
+  MacieSession:
+    Type: AWS::Macie::Session
+    Condition: UseExtras
+    Properties:
+      FindingPublishingFrequency: FIFTEEN_MINUTES
+      Status: ENABLED
+
+  SecurityHub:
+    Type: AWS::SecurityHub::Hub
+    Condition: UseExtras
+    Properties:
+      EnableDefaultStandards: false
+
+  FsbpStandard:
+    Type: AWS::SecurityHub::Standard
+    Condition: UseExtras
+    DependsOn: SecurityHub
+    Properties:
+      StandardsArn: !Sub 'arn:aws:securityhub:${AWS::Region}::standards/aws-foundational-security-best-practices/v/1.0.0'
+
+  FirewallPolicy:
+    Type: AWS::NetworkFirewall::FirewallPolicy
+    Condition: UseExtras
+    Properties:
+      FirewallPolicyName: cloudops-book-strict-order
+      FirewallPolicy:
+        StatelessDefaultActions: ['aws:forward_to_sfe']
+        StatelessFragmentDefaultActions: ['aws:forward_to_sfe']
+        StatefulEngineOptions:
+          RuleOrder: STRICT_ORDER
+
+  ConfigBucket:
+    Type: AWS::S3::Bucket
+    Condition: UseExtras
+    Properties:
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+
+  ConfigBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Condition: UseExtras
+    Properties:
+      Bucket: !Ref ConfigBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: AWSConfigAcl
+            Effect: Allow
+            Principal: {Service: config.amazonaws.com}
+            Action: [s3:GetBucketAcl, s3:ListBucket]
+            Resource: !GetAtt ConfigBucket.Arn
+          - Sid: AWSConfigWrite
+            Effect: Allow
+            Principal: {Service: config.amazonaws.com}
+            Action: s3:PutObject
+            Resource: !Sub '${ConfigBucket.Arn}/AWSLogs/${AWS::AccountId}/Config/*'
+            Condition: {StringEquals: {s3:x-amz-acl: bucket-owner-full-control}}
+
+  ConfigRole:
+    Type: AWS::IAM::Role
+    Condition: UseExtras
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - {Effect: Allow, Principal: {Service: config.amazonaws.com}, Action: sts:AssumeRole}
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWS_ConfigRole
+
+  ConfigRecorder:
+    Type: AWS::Config::ConfigurationRecorder
+    Condition: UseExtras
+    Properties:
+      Name: default
+      RoleARN: !GetAtt ConfigRole.Arn
+      RecordingGroup:
+        AllSupported: true
+        IncludeGlobalResourceTypes: false
+
+  ConfigDeliveryChannel:
+    Type: AWS::Config::DeliveryChannel
+    Condition: UseExtras
+    DependsOn: ConfigBucketPolicy
+    Properties:
+      S3BucketName: !Ref ConfigBucket
+
+  NonCompliantBucket:
+    Type: AWS::S3::Bucket
+    Condition: UseExtras
+    Properties:
+      Tags: [{Key: Purpose, Value: cloudops-book-config-remediation-demo}]
+
+  VersioningRule:
+    Type: AWS::Config::ConfigRule
+    Condition: UseExtras
+    DependsOn: [ConfigRecorder, ConfigDeliveryChannel]
+    Properties:
+      ConfigRuleName: s3-bucket-versioning-enabled
+      Source: {Owner: AWS, SourceIdentifier: S3_BUCKET_VERSIONING_ENABLED}
+      Scope: {ComplianceResourceTypes: ['AWS::S3::Bucket']}
+
+  RemediationRole:
+    Type: AWS::IAM::Role
+    Condition: UseExtras
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - {Effect: Allow, Principal: {Service: ssm.amazonaws.com}, Action: sts:AssumeRole}
+      Policies:
+        - PolicyName: ConfigureVersioning
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - {Effect: Allow, Action: [s3:PutBucketVersioning, s3:GetBucketVersioning], Resource: '*'}
+
+  VersioningRemediation:
+    Type: AWS::Config::RemediationConfiguration
+    Condition: UseExtras
+    Properties:
+      ConfigRuleName: !Ref VersioningRule
+      TargetType: SSM_DOCUMENT
+      TargetId: AWS-ConfigureS3BucketVersioning
+      Automatic: true
+      MaximumAutomaticAttempts: 5
+      RetryAttemptSeconds: 60
+      Parameters:
+        AutomationAssumeRole:
+          StaticValue: {Values: [!GetAtt RemediationRole.Arn]}
+        BucketName:
+          ResourceValue: {Value: RESOURCE_ID}
+        VersioningState:
+          StaticValue: {Values: [Enabled]}
+
+Outputs:
+  KeyArn: {Value: !GetAtt LabKey.Arn}
+  BucketName: {Value: !Ref LabBucket}
+  SecretArn: {Value: !Ref LabSecret}
+  TopicArn: {Value: !Ref SecurityOnCallTopic}
+  ScreenshotGuide:
+    Value: >-
+      Fig 9.3: KMS key > Key material and rotations. Fig 9.4: lab bucket > Properties > Default encryption.
+      Fig 9.8: attach a rotation function to a database secret and rotate once (manual). Fig 9.10: GuardDuty >
+      Settings > Generate sample findings, then Findings. Fig 9.12: Config > Rules > s3-bucket-versioning-enabled
+      (remediation and retry settings). Fig 9.13: Security Hub CSPM Summary + FSBP standard.

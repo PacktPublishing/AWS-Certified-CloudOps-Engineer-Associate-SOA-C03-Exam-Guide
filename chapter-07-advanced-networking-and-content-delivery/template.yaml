@@ -1,0 +1,79 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  CloudOps Book, Chapter 7 - Advanced Networking: DNS, CDN, and Hybrid Connectivity. Optional
+  complete stack for the hands-on lab "Finding a blocked path with Reachability Analyzer": the
+  ch07-web instance in a public subnet of the default VPC, the ch07-web-sg security group with no
+  inbound rules, and a Reachability Analyzer path from the default VPC's internet gateway to
+  ch07-web on TCP 80. Set AllowHttp=true to apply the lab's fix. The book does all of this in the
+  console; the analysis itself is started from the console (or lab/reachability-lab.sh).
+
+Parameters:
+  DefaultVpcId:
+    Type: AWS::EC2::VPC::Id
+    Description: Your default VPC.
+  PublicSubnetId:
+    Type: AWS::EC2::Subnet::Id
+    Description: A public subnet of the default VPC (Auto-assign public IP enabled).
+  InternetGatewayId:
+    Type: String
+    AllowedPattern: '^igw-[0-9a-f]+$'
+    Description: The default VPC's internet gateway (the path source).
+  AllowHttp:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+    Description: 'false = no inbound rules (Not reachable). true = HTTP from Anywhere-IPv4 (the fix).'
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+
+Conditions:
+  Fixed: !Equals [!Ref AllowHttp, 'true']
+
+Resources:
+  WebSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: ch07-web-sg
+      GroupDescription: ch07-web - no inbound rules until the fix
+      VpcId: !Ref DefaultVpcId
+
+  HttpFromAnywhere:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: Fixed
+    Properties:
+      GroupId: !Ref WebSecurityGroup
+      IpProtocol: tcp
+      FromPort: 80
+      ToPort: 80
+      CidrIp: 0.0.0.0/0
+
+  WebInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref LatestAmiId
+      InstanceType: t3.micro
+      NetworkInterfaces:
+        - DeviceIndex: '0'
+          SubnetId: !Ref PublicSubnetId
+          AssociatePublicIpAddress: true
+          GroupSet: [!Ref WebSecurityGroup]
+      Tags: [{Key: Name, Value: ch07-web}]
+
+  InternetToWebPath:
+    Type: AWS::EC2::NetworkInsightsPath
+    Properties:
+      Source: !Ref InternetGatewayId
+      Destination: !Ref WebInstance
+      Protocol: tcp
+      DestinationPort: 80
+      Tags: [{Key: Name, Value: ch07-igw-to-web-80}]
+
+Outputs:
+  InstanceId: {Value: !Ref WebInstance}
+  SecurityGroupId: {Value: !Ref WebSecurityGroup}
+  PathId: {Value: !Ref InternetToWebPath}
+  ScreenshotGuide:
+    Value: >-
+      Fig 7.11: VPC > Reachability Analyzer > select the path > Analyze path. Status Not reachable;
+      Explanations name ch07-web-sg; Path details show ENI_SG_RULES_MISMATCH on the instance ENI.

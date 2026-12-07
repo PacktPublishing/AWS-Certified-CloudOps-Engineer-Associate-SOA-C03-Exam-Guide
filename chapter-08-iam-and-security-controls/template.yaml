@@ -1,0 +1,66 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  CloudOps Book, Chapter 8 - Identity, Access, and Multi-Account Governance. Optional stack (IAM
+  only, no charge, plus an account-level IAM Access Analyzer): the hands-on lab's s3-only-boundary
+  policy and test-boundary-role (AdministratorAccess capped by the boundary), plus an EC2 role and
+  a test user for the console screenshots. The book creates the lab resources in the console.
+
+Resources:
+  S3OnlyBoundary:
+    Type: AWS::IAM::ManagedPolicy
+    Properties:
+      ManagedPolicyName: s3-only-boundary
+      Description: Permissions boundary that allows only S3 read actions (Chapter 8 lab)
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Action: ['s3:Get*', 's3:List*']
+            Resource: '*'
+
+  TestBoundaryRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: test-boundary-role
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: {AWS: !Sub 'arn:aws:iam::${AWS::AccountId}:root'}
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AdministratorAccess
+      PermissionsBoundary: !Ref S3OnlyBoundary
+
+  # Screenshot helpers (not part of the lab).
+  Ec2LabRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub '${AWS::StackName}-ec2-lab-role'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - {Effect: Allow, Principal: {Service: ec2.amazonaws.com}, Action: sts:AssumeRole}
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+
+  TestUser:
+    Type: AWS::IAM::User
+    Properties:
+      UserName: !Sub '${AWS::StackName}-lab-user'
+
+  AccessAnalyzer:
+    Type: AWS::AccessAnalyzer::Analyzer
+    Properties:
+      AnalyzerName: !Sub '${AWS::StackName}-external-access'
+      Type: ACCOUNT
+
+Outputs:
+  BoundaryArn: {Value: !Ref S3OnlyBoundary}
+  RoleArn: {Value: !GetAtt TestBoundaryRole.Arn}
+  ScreenshotGuide:
+    Value: >-
+      Fig 8.13 is the Create role page with the boundary selected (console, as in the book). Fig 8.14:
+      IAM > Policy simulator > test-boundary-role > ec2 DescribeInstances (Denied, implicitly denied by a
+      permissions boundary) and s3 ListAllMyBuckets (Allowed). Fig 8.2: Roles > Create role > trusted
+      entity. Fig 8.10: IAM Access Analyzer findings.

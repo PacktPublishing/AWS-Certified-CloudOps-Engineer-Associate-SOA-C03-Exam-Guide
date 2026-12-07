@@ -1,0 +1,11 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Ch7 sub-stack 2/2: Reachability Analyzer path from the default VPC internet gateway to ch07-web on TCP 80. Depends on 01-compute.'
+Parameters:
+  InstanceId: {Type: String}
+  InternetGatewayId: {Type: String, AllowedPattern: '^igw-[0-9a-f]+$'}
+Resources:
+  InternetToWebPath:
+    Type: AWS::EC2::NetworkInsightsPath
+    Properties: {Source: !Ref InternetGatewayId, Destination: !Ref InstanceId, Protocol: tcp, DestinationPort: 80, Tags: [{Key: Name, Value: ch07-igw-to-web-80}]}
+Outputs:
+  PathId: {Value: !Ref InternetToWebPath}

@@ -1,0 +1,36 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Ch14 sub-stack 3/4: ECR + ECS (Container Insights) + Lambda async + DLQ. Independent.'
+Resources:
+  DemoRepo:
+    Type: AWS::ECR::Repository
+    Properties: {ImageScanningConfiguration: {ScanOnPush: true}}
+  EcsCluster:
+    Type: AWS::ECS::Cluster
+    Properties: {ClusterSettings: [{Name: containerInsights, Value: enabled}]}
+  AsyncDLQ:
+    Type: AWS::SQS::Queue
+    Properties: {MessageRetentionPeriod: 1209600}
+  AsyncRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{Effect: Allow, Principal: {Service: lambda.amazonaws.com}, Action: sts:AssumeRole}]
+      ManagedPolicyArns: [arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole]
+  AsyncFn:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: python3.12
+      Handler: index.handler
+      Role: !GetAtt AsyncRole.Arn
+      ReservedConcurrentExecutions: 10
+      Code: {ZipFile: "def handler(event, context):\n    return {'ok': True}\n"}
+      DeadLetterConfig: {TargetArn: !GetAtt AsyncDLQ.Arn}
+  AsyncCfg:
+    Type: AWS::Lambda::EventInvokeConfig
+    Properties:
+      FunctionName: !Ref AsyncFn
+      Qualifier: $LATEST
+      MaximumRetryAttempts: 2
+      MaximumEventAgeInSeconds: 3600
+      DestinationConfig: {OnFailure: {Destination: !GetAtt AsyncDLQ.Arn}}

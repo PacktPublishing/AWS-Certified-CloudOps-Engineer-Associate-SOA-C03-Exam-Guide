@@ -1,0 +1,14 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "StartStopDevInstances",
+      "Effect": "Allow",
+      "Action": [ "ec2:StartInstances", "ec2:StopInstances" ],
+      "Resource": "arn:aws:ec2:us-east-1:123456789012:instance/*",
+      "Condition": {
+        "StringEquals": { "aws:ResourceTag/Environment": "dev" }
+      }
+    }
+  ]
+}

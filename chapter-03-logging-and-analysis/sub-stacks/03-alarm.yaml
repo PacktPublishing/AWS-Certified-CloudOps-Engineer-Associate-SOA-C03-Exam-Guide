@@ -1,0 +1,40 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Ch03 sub-stack 3/3: sg-changes metric filter (CloudOpsBook/SecurityGroupChanges), its alarm
+  (Sum, 5 minutes, >= 1), and the cloudops-book-lab-alerts SNS topic. Depends on 01-storage.
+Parameters:
+  LogGroupName: {Type: String, Default: cloudops-book-lab-trail}
+  NotificationEmail: {Type: String, Default: ''}
+Conditions:
+  HasEmail: !Not [!Equals [!Ref NotificationEmail, '']]
+Resources:
+  SgChangesFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      FilterName: sg-changes
+      LogGroupName: !Ref LogGroupName
+      FilterPattern: '{ ($.eventName = "AuthorizeSecurityGroupIngress") || ($.eventName = "RevokeSecurityGroupIngress") }'
+      MetricTransformations:
+        - {MetricNamespace: CloudOpsBook, MetricName: SecurityGroupChanges, MetricValue: '1', DefaultValue: 0}
+  AlertsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: cloudops-book-lab-alerts
+      Subscription: !If [HasEmail, [{Endpoint: !Ref NotificationEmail, Protocol: email}], !Ref AWS::NoValue]
+  SgChangesAlarm:
+    Type: AWS::CloudWatch::Alarm
+    DependsOn: SgChangesFilter
+    Properties:
+      AlarmName: cloudops-book-lab-sg-changes
+      Namespace: CloudOpsBook
+      MetricName: SecurityGroupChanges
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref AlertsTopic]
+Outputs:
+  AlarmName: {Value: !Ref SgChangesAlarm}
+  TopicArn: {Value: !Ref AlertsTopic}

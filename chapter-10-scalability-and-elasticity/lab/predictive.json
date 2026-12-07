@@ -1,0 +1,11 @@
+{
+  "MetricSpecifications": [
+    {
+      "PredefinedMetricPairSpecification": {
+        "PredefinedMetricType": "ASGCPUUtilization"
+      }
+    }
+  ],
+  "Mode": "ForecastOnly",
+  "SchedulingBufferTime": 300
+}

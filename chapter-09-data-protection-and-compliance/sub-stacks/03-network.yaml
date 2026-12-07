@@ -1,0 +1,12 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Ch09 sub-stack 3/4: AWS Network Firewall policy with strict rule order (no firewall endpoints, so no hourly charge). Independent.'
+Resources:
+  FirewallPolicy:
+    Type: AWS::NetworkFirewall::FirewallPolicy
+    Properties:
+      FirewallPolicyName: cloudops-book-strict-order
+      FirewallPolicy:
+        StatelessDefaultActions: ['aws:forward_to_sfe']
+        StatelessFragmentDefaultActions: ['aws:forward_to_sfe']
+        StatefulEngineOptions:
+          RuleOrder: STRICT_ORDER

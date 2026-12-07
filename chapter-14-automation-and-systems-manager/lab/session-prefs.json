@@ -1,0 +1,22 @@
+{
+  "schemaVersion": "1.0",
+  "description": "CloudOps Book Chapter 14 lab: Session Manager preferences (idle timeout 20 minutes, stream session logs to /ssm/lab-sessions, no KMS for the lab)",
+  "sessionType": "Standard_Stream",
+  "inputs": {
+    "s3BucketName": "",
+    "s3KeyPrefix": "",
+    "s3EncryptionEnabled": false,
+    "cloudWatchLogGroupName": "/ssm/lab-sessions",
+    "cloudWatchEncryptionEnabled": false,
+    "cloudWatchStreamingEnabled": true,
+    "kmsKeyId": "",
+    "runAsEnabled": false,
+    "runAsDefaultUser": "",
+    "idleSessionTimeout": "20",
+    "maxSessionDuration": "",
+    "shellProfile": {
+      "linux": "",
+      "windows": ""
+    }
+  }
+}

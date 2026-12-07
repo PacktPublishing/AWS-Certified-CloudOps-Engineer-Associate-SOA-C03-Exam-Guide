@@ -1,0 +1,47 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Versioned data bucket with environment-specific retention
+Parameters:
+  Environment:
+    Type: String
+    AllowedValues: [dev, prod]
+    Default: dev
+Mappings:
+  RetentionByEnv:
+    dev:
+      Days: 30
+    prod:
+      Days: 365
+Conditions:
+  IsProd: !Equals [!Ref Environment, prod]
+Resources:
+  DataBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      VersioningConfiguration:
+        Status: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireNoncurrentVersions
+            Status: Enabled
+            NoncurrentVersionExpiration:
+              NoncurrentDays: !FindInMap [RetentionByEnv, !Ref Environment, Days]
+      Tags:
+        - Key: Environment
+          Value: !Ref Environment
+        - Key: Backup
+          Value: !If [IsProd, daily, none]
+  BrokenIngress:
+    Type: AWS::EC2::SecurityGroupIngress
+    Properties:
+      GroupId: sg-0000000000000000a
+      IpProtocol: tcp
+      FromPort: 443
+      ToPort: 443
+      CidrIp: 10.0.0.0/16
+Outputs:
+  BucketName:
+    Value: !Ref DataBucket
+    Export:
+      Name: !Sub '${AWS::StackName}-BucketName'

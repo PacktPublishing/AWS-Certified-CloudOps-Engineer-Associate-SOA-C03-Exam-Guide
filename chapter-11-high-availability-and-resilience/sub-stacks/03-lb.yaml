@@ -1,0 +1,30 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Ch11 sub-stack 3/3: lab-alb + lab-tg (path /, healthy 2, unhealthy 2, timeout 5 s, interval 10 s) + HTTP:80 listener. Depends on 01 + 02.'
+Parameters:
+  VpcId: {Type: String}
+  SubnetIds: {Type: CommaDelimitedList}
+  AlbSgId: {Type: String}
+  InstanceIds: {Type: CommaDelimitedList}
+Resources:
+  ALB:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties: {Name: lab-alb, Scheme: internet-facing, Subnets: !Ref SubnetIds, SecurityGroups: [!Ref AlbSgId]}
+  TG:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: lab-tg
+      VpcId: !Ref VpcId
+      Port: 80
+      Protocol: HTTP
+      TargetType: instance
+      HealthCheckPath: /
+      HealthCheckIntervalSeconds: 10
+      HealthCheckTimeoutSeconds: 5
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 2
+      Targets:
+        - {Id: !Select [0, !Ref InstanceIds]}
+        - {Id: !Select [1, !Ref InstanceIds]}
+  Listener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties: {LoadBalancerArn: !Ref ALB, Port: 80, Protocol: HTTP, DefaultActions: [{Type: forward, TargetGroupArn: !Ref TG}]}

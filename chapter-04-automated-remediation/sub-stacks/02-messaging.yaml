@@ -1,0 +1,21 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Ch04 sub-stack 2/4: target DLQ for the EventBridge rule, plus an SQS buffer queue with its own DLQ (Figures 4.7/4.8 pattern). No dependencies.'
+Resources:
+  RemediationDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub '${AWS::StackName}-remediation-dlq'
+      MessageRetentionPeriod: 1209600
+
+  BufferDLQ:
+    Type: AWS::SQS::Queue
+    Properties: {MessageRetentionPeriod: 1209600}
+  Buffer:
+    Type: AWS::SQS::Queue
+    Properties:
+      VisibilityTimeout: 180
+      RedrivePolicy: {deadLetterTargetArn: !GetAtt BufferDLQ.Arn, maxReceiveCount: 3}
+Outputs:
+  DlqArn: {Value: !GetAtt RemediationDLQ.Arn}
+  DlqUrl: {Value: !Ref RemediationDLQ}
+  BufferArn: {Value: !GetAtt Buffer.Arn}

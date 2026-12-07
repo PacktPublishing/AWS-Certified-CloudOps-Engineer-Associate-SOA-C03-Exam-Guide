@@ -1,0 +1,104 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  CloudOps Book, Chapter 12 - Backup, Restore, and Disaster Recovery. Optional complete stack for
+  the hands-on lab "Backing up and restoring an EC2 instance with AWS Backup": backup-lab-instance
+  (t3.micro, AL2023, Session Manager profile, tag backup=daily),
+  the cloudops-book-daily plan (DailyBackups rule, 35-day retention, Default vault), and the
+  lab-tagged assignment (EC2, backup = daily). The on-demand backup and the restore are done in the
+  AWS Backup console, as in the book.
+
+Parameters:
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+  VaultName:
+    Type: String
+    Default: Default
+    Description: >-
+      The book uses the Default vault, which AWS Backup creates the first time you open the console
+      in a Region. Pass another name with CreateVault=true if you don't have one.
+  CreateVault:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+
+Conditions:
+  NewVault: !Equals [!Ref CreateVault, 'true']
+
+Resources:
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - {Effect: Allow, Principal: {Service: ec2.amazonaws.com}, Action: sts:AssumeRole}
+      ManagedPolicyArns: [arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore]
+
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref InstanceRole]
+
+  BackupLabInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref LatestAmiId
+      InstanceType: t3.micro
+      IamInstanceProfile: !Ref InstanceProfile
+      Tags:
+        - {Key: Name, Value: backup-lab-instance}
+        - {Key: backup, Value: daily}
+
+  BackupVault:
+    Type: AWS::Backup::BackupVault
+    Condition: NewVault
+    Properties:
+      BackupVaultName: !Ref VaultName
+
+  # The console's default role is AWSBackupDefaultServiceRole; CloudFormation creates an
+  # equivalent role with the same two managed policies.
+  BackupRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - {Effect: Allow, Principal: {Service: backup.amazonaws.com}, Action: sts:AssumeRole}
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForBackup
+        - arn:aws:iam::aws:policy/service-role/AWSBackupServiceRolePolicyForRestores
+
+  # Same rule as the console's Daily-35day-Retention template.
+  BackupPlan:
+    Type: AWS::Backup::BackupPlan
+    Properties:
+      BackupPlan:
+        BackupPlanName: cloudops-book-daily
+        Rules:
+          - RuleName: DailyBackups
+            TargetBackupVault: !If [NewVault, !Ref BackupVault, !Ref VaultName]
+            ScheduleExpression: cron(0 5 ? * * *)
+            StartWindowMinutes: 480
+            CompletionWindowMinutes: 10080
+            Lifecycle:
+              DeleteAfterDays: 35
+
+  LabTaggedSelection:
+    Type: AWS::Backup::BackupSelection
+    Properties:
+      BackupPlanId: !Ref BackupPlan
+      BackupSelection:
+        SelectionName: lab-tagged
+        IamRoleArn: !GetAtt BackupRole.Arn
+        Resources: ['arn:aws:ec2:*:*:instance/*']
+        ListOfTags:
+          - {ConditionType: STRINGEQUALS, ConditionKey: backup, ConditionValue: daily}
+
+Outputs:
+  InstanceId: {Value: !Ref BackupLabInstance}
+  PlanId: {Value: !Ref BackupPlan}
+  ScreenshotGuide:
+    Value: >-
+      Fig 12.20: AWS Backup > Backup plans > cloudops-book-daily. Fig 12.21: Protected resources >
+      Create on-demand backup of backup-lab-instance (Default vault), then Jobs > Completed.

@@ -1,0 +1,176 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  CloudOps Book, Chapter 15 - Performance Optimization for Compute, Storage, and Databases.
+  OPTIONAL practice stack: the chapter has no hands-on lab and works in the console, so this stack
+  only gives you resources to look at while you read: an instance, a spread placement group, a gp2
+  data volume to modify to gp3 (Figure 15.6), an S3 bucket with Transfer Acceleration and the
+  chapter's reports/ lifecycle rule (Figure 15.9), an EFS file system with lifecycle management
+  (Figure 15.11), a DynamoDB table, and optionally an RDS instance (EnableRDS=true). Compute
+  Optimizer enrollment has no CloudFormation resource type; lab/lab-steps.sh enrolls with the CLI.
+
+Parameters:
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+  EnableRDS:
+    Type: String
+    Default: 'false'
+    AllowedValues: ['true', 'false']
+  DBPassword:
+    Type: String
+    NoEcho: true
+    Default: ChangeMe12345!
+    Description: Master password for the optional lab RDS instance (only used when EnableRDS=true).
+
+Conditions:
+  UseRDS: !Equals [!Ref EnableRDS, 'true']
+
+Resources:
+  TestInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref LatestAmiId
+      InstanceType: t3.micro
+      Tags:
+        - Key: Name
+          Value: ch15-lab-instance
+        - Key: Environment
+          Value: lab
+
+  SpreadPG:
+    Type: AWS::EC2::PlacementGroup
+    Properties:
+      Strategy: spread
+
+  DataVolume:
+    Type: AWS::EC2::Volume
+    Properties:
+      AvailabilityZone: !GetAtt TestInstance.AvailabilityZone
+      Size: 8
+      VolumeType: gp2
+      Tags:
+        - Key: Name
+          Value: ch15-lab-data
+
+  VolumeAttachment:
+    Type: AWS::EC2::VolumeAttachment
+    Properties:
+      Device: /dev/sdf
+      InstanceId: !Ref TestInstance
+      VolumeId: !Ref DataVolume
+
+  LabBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      AccelerateConfiguration:
+        AccelerationStatus: Enabled
+      LifecycleConfiguration:
+        Rules:
+          - Id: reports-tiering-and-expiration
+            Status: Enabled
+            Prefix: reports/
+            Transitions:
+              - StorageClass: STANDARD_IA
+                TransitionInDays: 30
+              - StorageClass: GLACIER
+                TransitionInDays: 90
+            ExpirationInDays: 2555
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 7
+      VersioningConfiguration:
+        Status: Enabled
+      Tags:
+        - Key: Environment
+          Value: lab
+
+  LabFileSystem:
+    Type: AWS::EFS::FileSystem
+    Properties:
+      PerformanceMode: generalPurpose
+      LifecyclePolicies:
+        - TransitionToIA: AFTER_7_DAYS
+      FileSystemTags:
+        - Key: Name
+          Value: ch15-lab-efs
+
+  LabTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: pk
+          AttributeType: S
+      KeySchema:
+        - AttributeName: pk
+          KeyType: HASH
+
+  DbAlertsTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      DisplayName: ch15-lab-db-alerts
+
+  LabDBParamGroup:
+    Type: AWS::RDS::DBParameterGroup
+    Condition: UseRDS
+    Properties:
+      Description: ch15 lab custom params
+      Family: postgres16
+      Parameters:
+        log_min_duration_statement: '1000'
+
+  LabDB:
+    Type: AWS::RDS::DBInstance
+    Condition: UseRDS
+    Properties:
+      DBInstanceClass: db.t4g.micro
+      Engine: postgres
+      AllocatedStorage: '20'
+      MasterUsername: bookadmin
+      MasterUserPassword: !Ref DBPassword
+      DBParameterGroupName: !Ref LabDBParamGroup
+      MonitoringInterval: 15
+      MonitoringRoleArn: !GetAtt EnhancedMonitoringRole.Arn
+
+  EnhancedMonitoringRole:
+    Type: AWS::IAM::Role
+    Condition: UseRDS
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: rds.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AmazonRDSEnhancedMonitoringRole
+
+  HighConnectionsAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Condition: UseRDS
+    Properties:
+      AlarmName: !Sub '${AWS::StackName}-rds-high-connections'
+      Namespace: AWS/RDS
+      MetricName: DatabaseConnections
+      Dimensions:
+        - Name: DBInstanceIdentifier
+          Value: !Ref LabDB
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 80
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions:
+        - !Ref DbAlertsTopic
+
+Outputs:
+  InstanceId:
+    Value: !Ref TestInstance
+  BucketName:
+    Value: !Ref LabBucket
+  FileSystemId:
+    Value: !Ref LabFileSystem
+  TableName:
+    Value: !Ref LabTable
+  LabGuide:
+    Value: 'Run lab/lab-steps.sh section by section; each maps to a chapter heading. Figures 15.6, 15.9, 15.11 use this stack.'

@@ -1,0 +1,262 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  CloudOps Book, Chapter 14 - Automating Fleet and Container Operations. Screenshot stack (not the
+  lab): a managed node ssm-lab (Environment=dev), a Session document and log bucket, a weekly
+  patching maintenance window, the Ops-DiskCleanup runbook with its approval topic (Figures
+  14.13-14.15), a State Manager association, an ECR repository with scan on push, and an ECS
+  cluster with Container Insights. A Lambda function with async retries and an on-failure queue is
+  kept here from an earlier layout (taught in Chapter 4; concurrency in Chapter 10). Avoids
+  Systems Manager Change Manager, Incident Manager, and Application Manager (closed to new customers).
+
+Parameters:
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+
+Resources:
+  InstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+        - arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy
+
+  InstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      Roles: [!Ref InstanceRole]
+
+  ManagedInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref LatestAmiId
+      InstanceType: t3.micro
+      IamInstanceProfile: !Ref InstanceProfile
+      Tags:
+        - Key: Name
+          Value: ssm-lab
+        - Key: Environment
+          Value: dev
+
+  SessionLogBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      VersioningConfiguration:
+        Status: Enabled
+
+  SessionPrefs:
+    Type: AWS::SSM::Document
+    Properties:
+      DocumentType: Session
+      Name: !Sub '${AWS::StackName}-SSM-SessionManagerRunShell'
+      Content:
+        schemaVersion: '1.0'
+        description: Session Manager prefs for Figure 14.8
+        sessionType: Standard_Stream
+        inputs:
+          idleSessionTimeout: '20'
+          maxSessionDuration: '60'
+          kmsKeyId: alias/aws/ssm
+          s3BucketName: !Ref SessionLogBucket
+          s3EncryptionEnabled: true
+          runAsEnabled: true
+          runAsDefaultUser: ssm-user
+          cloudWatchEncryptionEnabled: false
+
+  MaintenanceWindow:
+    Type: AWS::SSM::MaintenanceWindow
+    Properties:
+      Name: !Sub '${AWS::StackName}-weekly-patching'
+      Schedule: cron(0 3 ? * SUN *)
+      Duration: 2
+      Cutoff: 1
+      AllowUnassociatedTargets: false
+
+  WindowTarget:
+    Type: AWS::SSM::MaintenanceWindowTarget
+    Properties:
+      WindowId: !Ref MaintenanceWindow
+      ResourceType: INSTANCE
+      Targets:
+        - Key: tag:Environment
+          Values: [dev]
+
+  WindowTask:
+    Type: AWS::SSM::MaintenanceWindowTask
+    Properties:
+      WindowId: !Ref MaintenanceWindow
+      Targets:
+        - Key: WindowTargetIds
+          Values: [!Ref WindowTarget]
+      TaskArn: AWS-RunPatchBaseline
+      TaskType: RUN_COMMAND
+      Priority: 1
+      MaxConcurrency: '1'
+      MaxErrors: '1'
+
+  ApprovalTopic:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub 'Automation-${AWS::StackName}-approvals'
+
+  DiskCleanupDoc:
+    Type: AWS::SSM::Document
+    Properties:
+      DocumentType: Automation
+      DocumentFormat: YAML
+      Name: Ops-DiskCleanup
+      Content:
+        schemaVersion: '0.3'
+        description: Delete old application logs; production instances need approval first.
+        assumeRole: '{{ AutomationAssumeRole }}'
+        parameters:
+          InstanceId:
+            type: String
+            description: The instance whose root volume is filling up.
+          AutomationAssumeRole:
+            type: AWS::IAM::Role::Arn
+            description: The role Automation assumes to run the steps.
+          Approver:
+            type: String
+            description: ARN of the IAM user or role that signs off on production changes.
+          RetentionDays:
+            type: String
+            default: '7'
+            description: Age in days after which application logs can be deleted.
+        mainSteps:
+          - name: getEnvironment
+            action: aws:executeAwsApi
+            onFailure: Abort
+            inputs:
+              Service: ec2
+              Api: DescribeTags
+              Filters:
+                - Name: resource-id
+                  Values: ['{{ InstanceId }}']
+                - Name: key
+                  Values: [Environment]
+            outputs:
+              - Name: Environment
+                Selector: $.Tags[0].Value
+                Type: String
+          - name: routeByEnvironment
+            action: aws:branch
+            inputs:
+              Choices:
+                - NextStep: approveProdChange
+                  Variable: '{{ getEnvironment.Environment }}'
+                  StringEquals: prod
+              Default: cleanupLogs
+          - name: approveProdChange
+            action: aws:approve
+            timeoutSeconds: 3600
+            onFailure: Abort
+            inputs:
+              NotificationArn: !Ref ApprovalTopic
+              Message: 'Approve log cleanup (older than {{ RetentionDays }} days) on production instance {{ InstanceId }}?'
+              Approvers: ['{{ Approver }}']
+              MinRequiredApprovals: 1
+          - name: cleanupLogs
+            action: aws:runCommand
+            onFailure: Abort
+            inputs:
+              DocumentName: AWS-RunShellScript
+              InstanceIds: ['{{ InstanceId }}']
+              Parameters:
+                commands:
+                  - 'find /var/log/app -type f -name "*.log" -mtime +{{ RetentionDays }} -print -delete 2>/dev/null || true'
+          - name: verifyDiskSpace
+            action: aws:runCommand
+            isEnd: true
+            inputs:
+              DocumentName: AWS-RunShellScript
+              InstanceIds: ['{{ InstanceId }}']
+              Parameters:
+                commands:
+                  - 'USED=$(df --output=pcent / | tail -1 | tr -dc 0-9)'
+                  - 'echo "Root volume ${USED}% used"'
+                  - 'if [ "$USED" -gt 85 ]; then echo "Still above 85 percent" >&2; exit 1; fi'
+
+  FleetAssociation:
+    Type: AWS::SSM::Association
+    Properties:
+      Name: AmazonCloudWatch-ManageAgent
+      Targets:
+        - Key: tag:Environment
+          Values: [dev]
+
+  DemoRepo:
+    Type: AWS::ECR::Repository
+    Properties:
+      ImageScanningConfiguration:
+        ScanOnPush: true
+
+  EcsCluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterSettings:
+        - Name: containerInsights
+          Value: enabled
+
+  AsyncLambdaRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+
+  AsyncDemoFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: python3.12
+      Handler: index.handler
+      Role: !GetAtt AsyncLambdaRole.Arn
+      ReservedConcurrentExecutions: 10
+      Code:
+        ZipFile: |
+          def handler(event, context):
+              return {"ok": True}
+      DeadLetterConfig:
+        TargetArn: !GetAtt AsyncDLQ.Arn
+
+  AsyncDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      MessageRetentionPeriod: 1209600
+
+  AsyncEventConfig:
+    Type: AWS::Lambda::EventInvokeConfig
+    Properties:
+      FunctionName: !Ref AsyncDemoFunction
+      Qualifier: $LATEST
+      MaximumRetryAttempts: 2
+      MaximumEventAgeInSeconds: 3600
+      DestinationConfig:
+        OnFailure:
+          Destination: !GetAtt AsyncDLQ.Arn
+
+Outputs:
+  ScreenshotGuide:
+    Value: >-
+      Fig 14.2/14.3: Systems Manager > Explore nodes / Node insights > diagnose (needs an unmanaged node).
+      Fig 14.6-14.8: Patch Manager > Compliance reporting, Patch now, node details. Fig 14.10: Session
+      Manager > Preferences (stored in SSM-SessionManagerRunShell). Fig 14.12: push an image to the ECR
+      repository with enhanced scanning on. Fig 14.14/14.15: start Ops-DiskCleanup on an instance tagged
+      Environment=prod with your ARN as Approver. Fig 14.16 comes from the lab.

@@ -1,0 +1,28 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: 'Ch7 sub-stack 1/2: ch07-web (t3.micro, default VPC public subnet) and ch07-web-sg with no inbound rules. No dependencies.'
+Parameters:
+  DefaultVpcId: {Type: 'AWS::EC2::VPC::Id'}
+  PublicSubnetId: {Type: 'AWS::EC2::Subnet::Id'}
+  AllowHttp: {Type: String, Default: 'false', AllowedValues: ['true', 'false']}
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+Conditions:
+  Fixed: !Equals [!Ref AllowHttp, 'true']
+Resources:
+  WebSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties: {GroupName: ch07-web-sg, GroupDescription: ch07-web - no inbound rules until the fix, VpcId: !Ref DefaultVpcId}
+  HttpFromAnywhere:
+    Type: AWS::EC2::SecurityGroupIngress
+    Condition: Fixed
+    Properties: {GroupId: !Ref WebSecurityGroup, IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0}
+  WebInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref LatestAmiId
+      InstanceType: t3.micro
+      NetworkInterfaces: [{DeviceIndex: '0', SubnetId: !Ref PublicSubnetId, AssociatePublicIpAddress: true, GroupSet: [!Ref WebSecurityGroup]}]
+      Tags: [{Key: Name, Value: ch07-web}]
+Outputs:
+  InstanceId: {Value: !Ref WebInstance}

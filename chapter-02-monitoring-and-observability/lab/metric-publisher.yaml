@@ -1,0 +1,89 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Chapter 2 hands-on lab: publishes sample QueueDepth values to the
+  CloudOpsBook/Lab1 namespace every minute (85 for Instance=app-1, 20 for
+  Instance=app-2). It creates no alarms; the reader builds those in the console.
+  Delete the stack at the end of the lab to stop the schedule.
+Parameters:
+  Namespace:
+    Type: String
+    Default: CloudOpsBook/Lab1
+  App1Value:
+    Type: Number
+    Default: 85
+  App2Value:
+    Type: Number
+    Default: 20
+Resources:
+  PublisherRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal: { Service: lambda.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Policies:
+        - PolicyName: PutLabMetric
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: cloudwatch:PutMetricData
+                Resource: '*'
+                Condition:
+                  StringEquals:
+                    cloudwatch:namespace: !Ref Namespace
+  PublisherFunction:
+    Type: AWS::Lambda::Function
+    Properties:
+      Runtime: python3.12
+      Handler: index.handler
+      Timeout: 30
+      Role: !GetAtt PublisherRole.Arn
+      Environment:
+        Variables:
+          NAMESPACE: !Ref Namespace
+          APP1_VALUE: !Ref App1Value
+          APP2_VALUE: !Ref App2Value
+      Code:
+        ZipFile: |
+          import os
+          import boto3
+
+          cw = boto3.client("cloudwatch")
+
+          def handler(event, context):
+              data = []
+              for instance, var in (("app-1", "APP1_VALUE"), ("app-2", "APP2_VALUE")):
+                  data.append({
+                      "MetricName": "QueueDepth",
+                      "Dimensions": [{"Name": "Instance", "Value": instance}],
+                      "Value": float(os.environ[var]),
+                      "Unit": "Count",
+                  })
+              cw.put_metric_data(Namespace=os.environ["NAMESPACE"], MetricData=data)
+              return {"published": len(data)}
+  EveryMinute:
+    Type: AWS::Events::Rule
+    Properties:
+      ScheduleExpression: rate(1 minute)
+      State: ENABLED
+      Targets:
+        - Arn: !GetAtt PublisherFunction.Arn
+          Id: publisher
+  AllowSchedule:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref PublisherFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt EveryMinute.Arn
+Outputs:
+  Namespace:
+    Value: !Ref Namespace
+  FunctionName:
+    Value: !Ref PublisherFunction
