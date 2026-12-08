@@ -16,7 +16,7 @@ folder of the book's GitHub repository"); the folder names below match the book 
 | 2 | Monitoring and Observability for AWS Workloads | `chapter-02-monitoring-and-observability` | From a custom metric to a threshold-based composite alarm (the book publishes the data with two `put-metric-data` calls; `lab/template.yaml` is the optional one-step stack) |
 | 3 | Logging, Auditing, and Log Analytics | `chapter-03-logging-and-analysis` | Auditing API activity with CloudTrail and Logs Insights |
 | 4 | Automated Remediation and Event-Driven Workflows | `chapter-04-automated-remediation` | Restarting an impaired instance automatically (plus `code/` for the chapter's function, state machine, and runbook) |
-| 5 | AI Operations with AWS DevOps Agent | - (console only) | - |
+| 5 | AI Operations with AWS Ops Agent | - (console only) | - |
 | 6 | AWS Networking Fundamentals | `chapter-06-vpc-networking-fundamentals` | Private access without a NAT gateway |
 | 7 | Advanced Networking: DNS, CDN, and Hybrid Connectivity | `chapter-07-advanced-networking-and-content-delivery` | Finding a blocked path with Reachability Analyzer |
 | 8 | Identity, Access, and Multi-Account Governance | `chapter-08-iam-and-security-controls` | Capping a role with a permissions boundary |
@@ -74,7 +74,7 @@ full_shutdown_services.
 
 No template deploys a retired or closed service. Deliberately avoided: CloudTrail Lake, Systems
 Manager Incident Manager, Change Manager, and Application Manager, AWS Audit Manager, ARC
-readiness checks (closed to new customers); DevOps Guru (the book uses AWS DevOps Agent), WAF
+readiness checks (closed to new customers); DevOps Guru (the book uses AWS Ops Agent), WAF
 Classic, App Mesh (sunset); CloudWatch Evidently, Inspector Classic, OpsWorks (shut down).
 
 All templates parse with a CloudFormation-aware YAML loader and use only documented resource
