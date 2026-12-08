@@ -17,11 +17,17 @@ lab/reachability-lab.sh create     # instance, security group, path
 lab/reachability-lab.sh analyze    # Not reachable, ENI_SG_RULES_MISMATCH (Figure 7.11)
 lab/reachability-lab.sh fix        # adds HTTP from 0.0.0.0/0 and re-analyzes: Reachable
 lab/reachability-lab.sh cleanup    # path + analyses, instance, security group
+# The script uses your configured Region (AWS_REGION, AWS_DEFAULT_REGION, or your CLI profile's region).
 
 # Option B: CloudFormation (start the analysis from the console afterwards)
 aws cloudformation deploy --stack-name cloudops-ch07-lab --template-file template.yaml \
   --parameter-overrides DefaultVpcId=vpc-... PublicSubnetId=subnet-... InternetGatewayId=igw-...
 # the fix: redeploy with AllowHttp=true, then Analyze path again
+
+# cleanup: delete the analyses from the console first (Reachability Analyzer > path > Analyses),
+# then the stack (instance, security group, and path)
+aws cloudformation delete-stack --stack-name cloudops-ch07-lab
+aws cloudformation wait stack-delete-complete --stack-name cloudops-ch07-lab
 ```
 
 Reachability Analyzer charges per analysis and the instance is billed by the hour, so clean up

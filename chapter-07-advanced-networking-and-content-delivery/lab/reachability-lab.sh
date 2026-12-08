@@ -5,7 +5,15 @@
 #
 # Usage: ./reachability-lab.sh create | analyze | fix | cleanup
 set -euo pipefail
-export AWS_DEFAULT_REGION="${AWS_REGION:-us-east-1}"
+# Use the Region you have configured: AWS_REGION, then AWS_DEFAULT_REGION, then the region of
+# your CLI profile (aws configure / AWS_PROFILE). Run every command in the same Region.
+REGION="${AWS_REGION:-${AWS_DEFAULT_REGION:-$(aws configure get region 2>/dev/null || true)}}"
+if [ -z "$REGION" ]; then
+  echo "No AWS Region configured. Run 'aws configure set region <region>' or export AWS_REGION." >&2
+  exit 1
+fi
+export AWS_DEFAULT_REGION="$REGION"
+echo "Using Region $REGION" >&2
 
 vpc()  { aws ec2 describe-vpcs --filters Name=is-default,Values=true --query 'Vpcs[0].VpcId' --output text; }
 igw()  { aws ec2 describe-internet-gateways --filters Name=attachment.vpc-id,Values="$(vpc)" --query 'InternetGateways[0].InternetGatewayId' --output text; }

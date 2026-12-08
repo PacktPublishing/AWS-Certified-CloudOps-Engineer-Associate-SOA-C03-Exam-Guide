@@ -1,6 +1,6 @@
 #!/bin/bash
-# CloudOps Book, Chapter 2 lab - book step 2: publish the two sample QueueDepth values.
-# These are the two put-metric-data calls from the chapter. Run it again in step 13, so both
+# CloudOps Book, Chapter 2 lab - part 1, step 2: publish the two sample QueueDepth values.
+# These are the two put-metric-data calls from the chapter. Run it again in part 2, step 5, so both
 # alarms evaluate fresh data. (lab/metric-publisher.yaml is an optional stack that repeats
 # this every minute; the complete stack lab/template.yaml publishes on its own unless
 # PublishSampleData=false.)

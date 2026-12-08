@@ -1,5 +1,5 @@
 #!/bin/bash
-# CloudOps Book, Chapter 2 lab: remove everything the lab created (book step 14).
+# CloudOps Book, Chapter 2 lab: remove everything the lab created (part 2, step 6).
 # Usage: ./cleanup.sh [stack-name]
 #   No stack name (the book's path): deletes the composite alarm first, then the two
 #     metric alarms you built in the console.
